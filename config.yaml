@@ -25,3 +25,52 @@ subscriptions:
     stage: A
     diff_threshold_pct: 15
   keyword_recall_mode: or
+  intent_profiles:
+    - tag: csp
+      description: 跨楼层场景图预测相关论文
+      enabled: true
+      paper_sources:
+        - arxiv
+      keywords:
+        - keyword: cross-floor scene graph
+          keyword_cn: 跨楼层场景图
+          query: scene graph representations that span multiple building floors for robots
+        - keyword: scene graph prediction
+          keyword_cn: 场景图预测
+          query: predicting structured scene graphs from robot perception and mapping data
+        - keyword: multi-floor mapping
+          keyword_cn: 多楼层建图
+          query: mapping and representing multiple building floors in mobile robotics
+        - keyword: floor-aware navigation
+          keyword_cn: 楼层感知导航
+          query: robot navigation that reasons about floor transitions and multi-level buildings
+        - keyword: hierarchical scene graph
+          keyword_cn: 分层场景图
+          query: hierarchical graph representations of rooms floors and buildings for robot scene understanding
+      intent_queries:
+        - query: Find research papers about predicting scene graphs that represent multiple building floors for mobile robots
+          query_cn: 查找关于为移动机器人预测表示多个楼层的场景图的研究论文
+          enabled: true
+          source: manual
+          note: ''
+        - query: Search for work on cross floor scene graph construction and prediction in robotic mapping
+          query_cn: 搜索机器人建图中跨楼层场景图构建与预测相关的工作
+          enabled: true
+          source: manual
+          note: ''
+      updated_at: '2026-11-30T03:18:57.755Z'
+source_backends:
+  arxiv:
+    papers_table: arxiv_papers
+    use_vector_rpc: true
+    vector_rpc: match_arxiv_papers
+    vector_rpc_exact: match_arxiv_papers_exact
+    use_bm25_rpc: true
+    bm25_rpc: match_arxiv_papers_bm25
+    sync_table: arxiv_sync_status
+    sync_success_value: success
+    schema: public
+    kind: supabase
+    enabled: true
+    url: https://lyucdwgefyfbmaiopjbk.supabase.co
+    anon_key: sb_publishable_lX-oi64Uxyd7SIVv3_w2Uw_MTOojeKq
