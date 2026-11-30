@@ -1,0 +1,25 @@
+{
+  "date": "20261121-20261130",
+  "date_label": "2026-11-21 ~ 2026-11-30",
+  "generated_at": "2026-11-30 03:22:57 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2611.29912v2",
+      "route": "20261121-20261130/2611.29912v2-supernav-15-structured-spatial-memory-for-agentic-navigation-systems",
+      "title": "SuperNav-1.5: Structured Spatial Memory For Agentic Navigation Systems",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "面向导航的结构化空间记忆与场景表示",
+      "first_seen_at": "2026-11-30 03:22:57 UTC",
+      "updated_at": "2026-11-30 03:22:57 UTC"
+    }
+  ]
+}
