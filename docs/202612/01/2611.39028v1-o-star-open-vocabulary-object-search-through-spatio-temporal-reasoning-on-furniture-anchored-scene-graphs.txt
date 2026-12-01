@@ -1,0 +1,1122 @@
+O-STaR: Open-Vocabulary Object Search through
+Spatio-Temporal Reasoning on Furniture-Anchored Scene Graphs
+Rohit Menon
+Gokul Krishna Chenchani
+Yasmin Schmiede
+Niklas Mueller-Goldingen
+Hermann Blum∗
+Maren Bennewitz∗
+Abstract— Locating everyday objects in dynamic home envi-
+ronments is challenging for service robots because observations
+are sparse and objects may be relocated between searches,
+without the robot’s knowledge. In this paper, we study on-
+demand episodic object search in semi-structured homes. To
+solve this task, we propose Open-vocabulary Object Search
+through Spatio-Temporal Reasoning (O-STaR), which com-
+bines semantic placement priors, geometric pruning of com-
+partments, and persistent object-location beliefs using sparse
+furniture-anchored scene graphs. A large language model
+(LLM) annotates the scene graph with inspection affordances,
+ranks furniture-level object locations, and provides an object-
+category size prior. O-STaR then grounds these outputs in
+the annotated scene graph and down-weights concealed lo-
+cations that geometrically cannot contain the target. Target
+and incidental observations update the object-location beliefs
+across queries, while the affordances determine how locations
+are inspected. Long-term evaluations on HOMER+ [1] and
+DynamicTHOR [2] show that O-STaR significantly outperforms
+static and push-back LLM ranking methods. Furthermore, real-
+world robotic experiments demonstrate that our framework
+supports scene-graph-based search reasoning and embodied
+inspection, increasing search success from 53.3% for a baseline
+inspection policy to 86.7% for O-STaR.
+I. INTRODUCTION
+Recent advances in autonomous systems are bringing
+robots closer to deployment in household environments.
+These environments are highly dynamic [3], as objects
+are frequently moved and relocated, while many of these
+movements are not directly observed by the robot. Therefore,
+for assistive behaviors such as fetching, tidying, and helping
+to recover misplaced items
+[4], reliable object search is
+a prerequisite for robust robot behavior. However, existing
+work typically assumes either fully static environments [5],
+[6] or completely unknown spaces that require exhaustive
+exploration strategies [7]. In practice, households are semi-
+structured, i.e., rooms and furniture remain largely static,
+while objects are routinely relocated or placed within furni-
+ture, for example inside cabinets, drawers, or other enclosed
+spaces. Consequently, service robots deployed in dynamic
+∗Equal Supervision. All authors are with the University of Bonn, Ger-
+many. R. Menon, M. Bennewitz and H. Blum are further affiliated with the
+Lamarr Institute and the Center for Robotics, Bonn. R. Menon, N. Mueller-
+Goldingen and M. Bennewitz are also with the Humanoid Robots Lab. H.
+Blum is also with the Robot Perception and Learning Lab.
+This work was partially funded by the Deutsche Forschungsgemeinschaft
+(DFG, German Research Foundation) under Germany’s Excellence Strategy,
+EXC-2070 – 390732324 – PhenoRob, under grant 459376902 – AID4Crops,
+and under grant 571413906, and by the BMBF within the Robotics Institute
+Germany, grant No. 16ME0999.
+Fig. 1: Illustrative O-STaR search for an encyclopedia. The initial
+semantic prior ranks the bookshelf, study table, and coffee table as
+plausible locations, but geometric pruning excludes the bookshelf’s
+compartments since they cannot accommodate the encyclopedia.
+The robot therefore inspects the study table first. After a negative
+observation, the belief is updated and the most likely location is now
+the coffee table, where the encyclopedia is subsequently found.
+home environments must operate on outdated world beliefs
+during object search and prioritize likely locations, as ex-
+haustive inspection is prohibitively time-intensive.
+To this end, recent approaches use Large Language
+Models (LLMs) for common-sense object-placement pri-
+ors [8], [9], but capture only population-level behavior and
+no household-specific patterns or environment-specific phys-
+ical feasibility. Furthermore, to handle relocations outside
+the robot’s field of view, existing works perform costly
+updates of dense semantic maps [8], [10] or active re-
+exploration strategies [11], requiring autonomous sensing
+beyond user-initiated search and conflicting with demand-
+driven household operation.
+In this paper, we propose Open-vocabulary Object Search
+through Spatio-Temporal Reasoning (O-STaR), which repre-
+sents the environment as a fixed 3D semantic scene graph [5]
+of rooms, furniture, and searchable locations. O-STaR main-
+tains Dirichlet–categorical location beliefs only for queried
+object categories, avoiding exhaustive open-world object dis-
+covery and tracking. Inspection provides hit-or-miss evidence
+for the target object and simultaneously updates beliefs
+of previously queried categories. Our framework combines
+semantic priors, geometric feasibility checks, and persistent
+belief updates to adapt to household-specific object locations.
+arXiv:2611.39028v1  [cs.RO]  28 Nov 2026
+
+
+Searchable locations encode inspection affordances for ex-
+posed surfaces, open interiors, and concealed compartments,
+with the latter additionally specifying manipulation actions.
+Thus, the scene graph represents static environment structure,
+while object-location beliefs capture its dynamic state.
+In summary, this work makes the following contributions:
+1) A hierarchical furniture-anchored scene graph of ex-
+posed surfaces, open interiors, and concealed search-
+able locations with inspection and manipulation affor-
+dances.
+2) A Dirichlet–categorical belief model initialized from
+language-model priors and persistently updated from
+target and incidental observations to learn household-
+specific object-location patterns.
+3) Object-conditioned geometric pruning of concealed
+compartments and affordance-conditioned inspection
+of searchable locations.
+4) A robot-agnostic object-search framework operating
+directly on a sparse scene graph without a dense 3D
+semantic map, demonstrated on the Toyota HSR [12].
+Through matched evaluations over 60-day sequences in
+three HOMER+ [1] households and five-day sequences in
+all 100 DynamicTHOR [2] scenes, we show that semantic
+initialization improves early search success, persistent belief
+updates improve upon static and push-back language-model
+rankings, and incidental observations provide further gains
+under perfect and noisy observations.
+II. RELATED WORK
+A. Classical Object Search Approaches
+Robotic object search has long been formulated as ac-
+tive perception under partial observability, with seman-
+tic object–location relations guiding sensing and belief
+updates
+[13]–[17]. These formulations typically revise
+candidate-location beliefs within a search episode. Long-term
+autonomy instead models recurring place or activity patterns
+across deployments [18], [19], rather than O-STaR’s persis-
+tent query-specific beliefs over furniture and compartment
+locations.
+B. Open Vocabulary Object Search
+Foundation models enable open-vocabulary object search
+by combining semantic priors with structured 3D repre-
+sentations [5], [6]. ConceptGraphs [5], HOV-SG [20], and
+Open Scene Graphs [21] provide object- and hierarchy-level
+scene representations for semantic reasoning and object-goal
+navigation, while osmAG-LLM [22] uses LLM reasoning
+over semantic maps for displaced or unmapped targets.
+JSR-1 [8], MoMa-LLM [9], and SCOUT [23] extend such
+representations to interactive search, with SCOUT using
+distilled relational semantics and coarse node-level affor-
+dances to guide exploration. In contrast, O-STaR initializes
+query-specific furniture-level priors and maintains persistent
+object-location beliefs that adapt from search observations
+across relocations, while explicitly modeling compartment-
+level manipulation and inspection affordances. It additionally
+prunes searchable locations that cannot geometrically accom-
+modate the target before inspection, using LLM-estimated
+object category size priors.
+Dynamic mapping approaches maintain object-level world
+models as the environment changes. DynaMem updates a 3D
+spatio-semantic memory from observed object changes [10],
+while Where Did I Leave My Glasses? [11] additionally
+models the stationarity of out-of-view objects and actively
+revisits stale regions. O-STaR instead keeps the structural
+scene graph fixed and represents unobserved object reloca-
+tion through persistent location beliefs updated only from
+episodic search observations.
+C. Household Adaptive Search
+HOMER [24] and HOMER+ [1] condition spatio-temporal
+predictions on user actions and queries, potentially requir-
+ing dedicated and intrusive sensing of human activities.
+PerSim [25] learns personality-conditioned room and co-
+occurrence priors, while Chikhalikar et al. [26] personalize
+object–landmark–room relations. In contrast, O-STaR learns
+household-specific furniture- and compartment-level location
+beliefs initialized from LLM priors solely through observa-
+tions acquired during object searches, without requiring con-
+tinuous monitoring of human activities or object relocations.
+D. Active and Interactive Perception
+Active and interactive perception mitigate occlusion
+through informative viewpoints or environment manipula-
+tion [27]–[29]. HIMOS [30] and Spot-Compose [31] in-
+tegrate object search with articulated-object manipulation.
+Similarly, Stretch-Compose [32] uses fixed LLM-based rank-
+ing of furniture locations for dynamic and concealed-space
+search, however without any persistent belief adaptation.
+O-STaR instead selects furniture or compartments from a
+persistent object-location belief, while inspection affordances
+determine whether sensing is sufficient or requires accessing
+a concealed location.
+To the best of our knowledge, O-STaR is the first long-
+term object-search framework to perform belief-conditioned,
+affordance-specific active inspection directly over a sparse
+3D furniture scene graph, using only a 2D occupancy map
+for navigation and without a dense semantic or voxel map.
+III. PROBLEM STATEMENT
+We consider open-vocabulary search for an object cate-
+gory o in a furniture-anchored scene graph G = (N, E),
+constructed during offline environment pre-processing. The
+node set N represents rooms, furniture anchors, and their
+compartments, while the edge set E encodes their hierar-
+chical relations. The finite set of searchable regions L =
+{l1, . . . , lL} comprises exposed support surfaces, open inte-
+riors, and concealed compartments. We assume a singleton
+target, such that exactly one instance of category o occupies
+one region l⋆∈L during each search episode. Objects get
+relocated between episodes without being observed, while
+the locations of rooms, furniture, and compartment geometry
+remain fixed. Each region li has an inspection affordance ρi
+
+
+DOOR D1
+SWING RIGHT
+DOOR D2
+SWING LEFT
+DOOR D3
+SWING LEFT
+DOOR D4
+SWING LEFT
+R1
+DRAWER
+R2
+DRAWER
+R3
+DRAWER
+R4
+DRAWER
+Fig. 2: Detection of concealed compartments and inference of
+their manipulation affordances from associated knob locations.
+Drawers are identified by approximately centered knobs, whereas
+laterally positioned knobs indicate hinged doors. The knob position
+determines the opening direction: D1 is inferred to swing right,
+while D2–D4 are inferred to swing left.
+and, if concealed, additionally a manipulation affordance µi.
+An inspection action produces a noisy observation indicating
+whether the queried object is detected at the inspected region.
+The robot’s objective is to identify l⋆while minimizing
+navigation, inspection, and manipulation cost during search,
+under a fixed search budget.
+IV. OUR APPROACH
+O-STaR represents a household as a static furniture-
+anchored scene graph and maintains a persistent belief, using
+Dirichlet pseudo-counts over searchable locations for each
+queried object category. The scene graph compactly captures
+the relatively static room–furniture structure and provides a
+structured interface for LLM-based annotation and query-
+ing. The LLM assigns inspection affordances and, for each
+queried category, provides the top-three furniture ranking
+and size and orientation priors. For concealed locations, we
+infer manipulation affordances. The furniture ranking and
+geometric feasibility constraints initialize the object-location
+belief, which is updated from inspection outcomes across
+search episodes. During search, the robot selects the next
+location to inspect based on the belief, and the inspection
+and manipulation affordances determine how to observe and
+access the search locations. The following sections detail
+these components.
+A. Affordance Annotated Furniture-Anchored Scene Graph
+We assume a furniture-anchored scene graph G
+=
+(N, E) obtained from an aligned 3D scan, with furniture
+instances extracted, e.g., using open-vocabulary segmenta-
+tion [33], [34]. Each room, furniture, and compartment node
+has a semantic label, centroid ¯xi ∈R3, and 3D bounding box
+Bi, while edges encode their hierarchical relations. Let F ⊆
+N denote the furniture anchors and L ⊆N the searchable
+locations. For each f ∈F, C(f) ⊆L comprises the search-
+able anchor, if applicable, and its independently searchable
+leaf compartments. Anchor-level locations represent exposed
+Scene Graph Query: Spatially cluster the scene graph into
+rooms. Identify furniture anchors within each room and an-
+notate them as searchable locations with their inspection aﬀor-
+dances . . .
+Input: 3D Bounding Boxes of Furniture Anchors
+Household
+Living
+Room
+Kitchen
+Study
+Room
+Bookshelf
+<INSIDE OPEN,
+L × W × H>
+Coﬀee Table
+<ON SURFACE, L × W >
+Drawer1
+<INSIDE CONCEALED,
+DRAWER, L × W × H>
+Shelf Board 1
+<INSIDE OPEN, L × W × H>
+Kitchen Counter
+<ON SURFACE, L × W >
+Drawer 1
+<INSIDE CONCEALED,
+DRAWER, L × W × H>
+Cabinet 1
+<INSIDE CONCEALED,
+DOOR SWING RIGHT,
+L × W × H>
+Study Table
+<ON SURFACE, L × W >
+Object Query: Using the annotated scene graph, predict the
+top-3 likely furniture anchors for the queried object. Estimate
+its category-level size prior (L, W, H: mean, min, max) and
+likely orientation . . .
+Object: Encyclopedia
+Input: Annotated Furniture-Anchored Scene Graph
+Structured Response
+Rank
+Object
+Room
+1
+bookshelf
+Living Room
+2
+study table
+Study Room
+3
+coﬀee table
+Living Room
+Category Size Prior (m): L: 0.29 [0.24, 0.34], W: 0.22 [0.17,
+0.27], H: 0.05 [0.03, 0.08] Likely Orientation: Standing (0,0,1)
+Fig. 3: Scene-graph and object-query pipeline. Furniture anchors
+are organized by room and annotated with searchable locations,
+inspection/manipulation affordances, and geometric extents; for a
+target object, the annotated graph is queried to rank the top-3
+likely furniture anchors and estimate a category-level size prior for
+subsequent geometric reasoning.
+surfaces or open interiors, whereas independently accessible
+concealed compartments are represented as separate leaf
+locations. For example, a kitchen counter may comprise
+an anchor-level work surface together with leaf locations
+for individual drawers and door-enclosed compartments. To
+specify how a location can be inspected, each li ∈L is
+assigned the inspection affordance ρi (see Fig. 3) with
+ρi ∈{ON SURFACE, INSIDE OPEN, INSIDE CONCEALED}
+For concealed locations, we apply SAM3 [35] to segment
+doors and drawers together with their knobs or handles, as
+shown in Fig. 2. The relative handle position determines the
+manipulation affordance
+µi ∈{DOOR SWING LEFT, DOOR SWING RIGHT, DRAWER},
+which specifies the access action and inspection direc-
+tion. Doors are inspected from the front and drawers from
+above. Thus, these annotations are inferred directly from
+visual observations without artificial fiducial markers, unlike
+SCOUT [23] and MoMaLLM [9].
+
+
+B. Object-Conditioned Belief Initialization
+a) Furniture-Level Semantic Prior for Placement:
+For a target object category o, O-STaR asks an LLM to
+rank the three furniture anchors with the highest placement
+plausibility from the valid room–furniture context as f1 ≻
+f2 ≻f3. We retain only the top three to capture the
+strongest semantic associations while limiting dependence on
+increasingly uncertain lower-ranked predictions. Each ranked
+furniture anchor is subsequently mapped to its searchable
+locations in C(f). We query at the furniture level because
+common-sense placement relations apply to furniture cat-
+egories rather than individual compartment indices. Since
+LLM scores are not calibrated against household-specific
+placement frequencies, we retain only the ranking and assign
+exponentially decaying weights
+wk = e−τ(k−1),
+k ∈{1, 2, 3},
+τ > 0
+(1)
+where τ controls the decay between successive ranks. We
+normalize the furniture weights as ¯wk = wk/ P3
+r=1 wr.
+These weights allocate the total semantic prior mass S0
+among the ranked furniture anchors after geometric feasi-
+bility checks and renormalization.
+b) Orientation-Aware Geometric Feasibility Check:
+The semantic ranking identifies plausible furniture anchors
+but does not determine whether an object can be plausibly
+stored inside a concealed compartment. O-STaR therefore
+applies geometric feasibility checks only to concealed com-
+partments, while retaining open shelves and exposed sur-
+faces. The LLM provides category-level minimum dimen-
+sions do
+min, mean dimensions do
+mean, and a typical storage
+orientation when known. A compartment is rated zero if
+do
+min does not fit under any axis permutation, low if do
+mean
+does not fit or fits only outside the typical orientation, and
+high if do
+mean fits in the typical orientation. If orientation is
+unknown, fitting the mean dimensions under any permutation
+yields a high rating. Zero-rated compartments are removed,
+while low-rated compartments retain a fraction η ∈(0, 1) of
+their semantic mass. Let
+so
+0,i = S0 ¯wk
+|C(fk)|
+(2)
+denote the semantic mass initially assigned to location li ∈
+C(fk). With λo
+i ∈{0, η, 1} for zero-, low-, and high-rated
+concealed locations, respectively, and λo
+i = 1 elsewhere, the
+mass removed from anchor fk is
+∆o
+k =
+X
+i: li∈C(fk)
+(1 −λo
+i )so
+0,i
+(3)
+This mass is redistributed among its high-rated locations
+Ho
+k, yielding
+αo
+0,i = 1 +
+
+
+
+so
+0,i + ∆o
+k
+|Ho
+k|,
+li ∈Ho
+k,
+λo
+i so
+0,i,
+otherwise,
+(4)
+Thus, the geometric check modifies the location-level prior
+while preserving the semantic mass and ranking of each fur-
+niture anchor. Feasible locations outside the ranked furniture
+anchors are initialized with αo
+0,i = 1.
+C. Persistent Belief Updates
+Under the singleton assumption, O-STaR models the loca-
+tion of each initialized object category o using a Dirichlet–
+categorical model over its feasible search set Lo. The
+Dirichlet pseudo-counts αo
+t persist across search episodes t
+Affordance
+Inspection region
+Observation action
+ON SURFACE
+volume
+above
+the
+support top
+nominal,
+raised,
+or
+alternate-side view
+INSIDE OPEN annotated open interior
+full-face
+and,
+when
+required, tiled views
+INSIDE
+CONCEALED
+compartment interior
+open
+using
+µi
+and
+inspect
+TABLE I. Affordance-conditioned inspection actions ρi.
+and accumulate household-specific evidence from individual
+inspections. The corresponding categorical belief is
+bo
+t(li) =
+αo
+t,i
+P
+j: lj∈Lo αo
+t,j
+.
+(5)
+Let Io
+t denote the set of locations already inspected for
+category o during the current episode, and let Uo
+t = Lo \ Io
+t
+denote the remaining uninspected feasible candidate loca-
+tions. A hit reinforces the inspected location, whereas a miss
+distributes total evidence wmiss uniformly over the remaining
+alternatives in Uo
+t , reducing the inspected location’s normal-
+ized belief without subtracting pseudo-counts.
+αo
+t+1,j = αo
+t,j +
+
+
+
+
+
+
+
+whit,
+zo
+t (li) = 1, j = i,
+wmiss
+|Uo
+t | ,
+zo
+t (li) = 0, lj ∈Uo
+t ,
+0,
+otherwise
+(6)
+for binary inspection outcomes zo
+t (li). The inspected set is
+reset between episodes, while αo
+t persists. We also evaluated
+an inter-episode temporal decay factor to discount stale
+observations over time (αo
+t+1 = (1 −γ)αo
+t + γ1). How-
+ever, in our demand-driven search regime, observations are
+inherently sparse and we found that decaying pseudo-counts
+did not produce any significant advantage for long-term
+belief update. Consequently, O-STaR maintains persistent
+accumulation across episodes.
+D. Incidental Observations
+An inspection for the current target can also provide
+evidence about previously queried object categories within
+the same searchable location. O-STaR uses this evidence to
+update persistent object–location beliefs without additional
+navigation or manipulation.
+Let Mt denote the object categories queried in episodes
+preceding episode t, excluding the current target category
+o. After inspecting location li, the acquired observation is
+evaluated for the current target o and each o′ ∈Mt for which
+li is feasible. A detection provides incidental hit evidence,
+while a non-detection provides miss evidence. Each valid
+incidental observation updates αo′
+t according to Eq. (6) using
+the incidental evidence weights. Thus, one inspection can
+update the persistent beliefs of multiple previously queried
+categories.
+E. Affordance-Conditioned Inspection Action Selection
+O-STaR prioritizes the inspection of exposed locations
+over concealed compartments due to the additional execution
+cost of manipulation. Let Fo
+t denote the set of remaining
+anchors available for open inspection and Ao
+t(f) the set of
+
+
+remaining searchable concealed compartments of anchor f.
+The next anchor available for open inspection is selected as
+f next
+t
+= argmax
+f∈Fo
+t
+bo
+t(f).
+(7)
+Each anchor is initially inspected according to its inspection
+affordance, e.g., full-volume inspection for ON SURFACE
+and full-face inspection for INSIDE OPEN. Following this
+inspection, if the current anchor ft contains remaining
+searchable concealed compartments, we select
+lt = argmax
+li∈Ao
+t (ft)
+bo
+t(li).
+(8)
+The selected compartment is opened and inspected only if
+bo
+t(lt) > 2bo
+t(f next
+t
+). This criterion is reevaluated after each
+compartment inspection until no remaining compartment
+satisfies it, at which point the robot proceeds to the next
+anchor.
+The inspection affordance ρ(l) of the selected location
+l, whether an anchor or a compartment, determines the
+observation volume and required action as specified in Ta-
+ble I. Candidate inspection poses are generated considering
+reachability and the robot’s embodiment. Broadside views
+are preferred for exposed surfaces, whereas open interiors are
+viewed along their shallow open faces. Candidate viewpoints
+are scored based on geometric obstruction and non-target
+clutter within the observation volume. To improve visibility
+while limiting execution cost, viewpoint refinement is en-
+abled only if
+bo
+t(l) ≥β
+N o
+(9)
+where N o is the number of searchable locations and β is a
+scaling factor relative to the uniform belief. Refinement prior-
+itizes elevated or tilted viewpoints from the same side before
+considering alternative sides. Target and incidental inspection
+outcomes update the beliefs as described in Secs. IV-C and
+IV-D.
+V. EXPERIMENTAL EVALUATION
+We evaluate two complementary aspects of O-STaR. First,
+we evaluate long-term object-location reasoning over re-
+peated searches and relocations, including semantic initial-
+ization, persistent belief adaptation, and incidental observa-
+tions using two datasets, namely HOMER+ [1], [24] and
+DynamicTHOR [2]. Second, we perform real-world experi-
+ments with an HSR platform to evaluate robotic inspection
+of exposed and concealed locations, geometric feasibility
+checks, and inspection policies.
+We investigate the following research questions. RQ1:
+Does language-model initialization improve search com-
+pared to a uniform prior, particularly during early repeated
+searches? RQ2: Do persistent target-only belief updates
+improve over fixed and push-back LLM rankings as searches
+accumulate? RQ3: Do incidental observations provide addi-
+tional long-term benefit beyond target-only updates? RQ4:
+Do LLM-derived size priors preserve object–compartment fit
+decisions and enable conservative geometric pruning with-
+out erroneously removing feasible search locations? RQ5:
+Can sparse scene graphs with affordance annotations sup-
+port real-world robotic object search, and do affordance-
+conditioned inspection policies improve search success over
+naive furniture-centered views? RQ1, RQ2, RQ3 are evalu-
+ated in simulation whereas RQ4 and RQ5 are validated in
+the real world.
+A. Long-Term Observation Data
+The HOMER+ [1] dataset contains three households with
+repeated object–furniture relocations. We replay 60 days
+per household on a fixed furniture scene graph, using 27
+common objects, ten queries per day, and three randomized
+query schedules (seeds 42–44), resulting in 600 search
+episodes per seed and noise setting. DynamicTHOR [2]
+provides 50 normal and 50 hard ProcTHOR scenes; normal
+scenes contain one or two residents, whereas hard scenes
+contain three or four, inducing more frequent and complex
+relocations. For each scene, we replay five days, select six
+targets, and issue 20 object search queries per schedule,
+yielding 6,000 episodes per method and regime, split equally
+across difficulty subsets. We evaluate clean observations,
+5% false negatives (FN5), and 5% false negatives with
+5% false positives (FN5+FP5). Inspection outcomes zo
+t (li)
+are generated from the ground-truth placements with errors
+sampled according to the noise setting, while object-location
+beliefs persist throughout each sequence.
+B. Baselines and Ablations
+O-STaR uses the DeepSeek-V4 Flash [36] API to generate
+a furniture-level semantic ranking once per target category
+and scene graph. All rankings are generated and cached
+before evaluation so that matched methods use identical se-
+mantic priors. We compare O-STaR against: Uniform, which
+uses a uniform prior with the same persistent belief updates
+and incidental observations as O-STaR; Static LLM, which
+just follows the fixed LLM ranking; and Push-back LLM,
+which moves an inspected miss to the end of the ranking.
+We additionally evaluate O-STaR w/o IO, which retains
+only target observations and omits incidental observations of
+previously queried objects. All methods inspect the highest-
+scoring affordable (cf. Eq. 11) unvisited location under the
+same budget B = 600 s.
+C. Experimental Parameters
+For both benchmarks and all noise settings, the semantic
+prior mass is S0 = 300, decay factor τ = 1 in Eq. (1), β =
+1.5 in Eq. (9), and the geometric feasibility down-weighting
+factor η = 0.1 in Eq. (3), Eq. (4). Target observations use
+(whit, wmiss) = (100, 200), whereas incidental observations
+use (25, 50). The parameters were determined heuristically
+using only a subset of HOMER+’s Household B graphs. We
+calculate the search cost as follows:
+ct(li) = cnav(dt(li)) + cmanip(li) + cinsp.
+(10)
+where dt(li) is the A* path length from the current robot
+pose to the inspection pose. For d ≥0.01m, cnav(d) =
+d/0.05 + 5 s. The inspection cost is cinsp = 2.5 s. Manipula-
+tion costs are 60 s for drawers, 90 s for doors, and zero for
+
+
+exposed surfaces and open interiors. A location is affordable
+if
+ct(li) ≤B −
+X
+r<t
+cr(lr).
+(11)
+D. Metrics
+We report search success, inspected locations per episode,
+and simulated search time, including failed episodes. Suc-
+cess is the fraction of target-present queries in which the
+target is found within the budget. Simulated time is the
+accumulated action cost from Eq. (10). We also performed
+paired Wilcoxon signed-rank tests across 50 scene-level pairs
+for DynamicTHOR and nine household–schedule pairs for
+HOMER+, with Holm correction applied to account for
+multiple comparisons.
+E. Long-Term Belief Results
+Language-model prior alignment: We first quantify how
+well the fixed LLM ranking agrees with the ground-
+truth target location before any belief updates. For the 27
+HOMER+ object categories common to all three households,
+Top-1/Top-3 alignment is 44.4%/66.7% in Household A,
+18.5%/44.4% in Household B, and 29.6%/37.0% in House-
+hold C. Across the 6,000 scheduled DynamicTHOR queries,
+Top-1/Top-3 alignment is 46.10%/72.57%, with Top-3 align-
+ment of 76.23% in normal and 68.90% in hard scenes. These
+values characterize the quality of the zero-shot semantic prior
+before adaptation.
+RQ1 Language-model prior: Semantic initialization pri-
+marily improves cold-start search and data efficiency rather
+than late-sequence performance. On HOMER+, the aggre-
+gate gain over the matched uniform prior is modest (2.1–
+2.6 percentage points), but the early learning curves show a
+pronounced advantage: after 50 episodes, O-STaR reaches
+65–71% cumulative success across households, compared
+with 38–41% for the uniform prior (Fig. 4). The benefit
+is substantially larger on DynamicTHOR, where semantic
+initialization improves search success by 23.7–33.0 percent-
+age points across the evaluated noise and difficulty condi-
+tions, with larger gains in hard scenes. In DynamicTHOR
+and HOMER+, O-STaR with IO significantly (p < 0.05)
+outperformed Uniform Prior + belief + IO across all noise
+settings for success, visits, and episode time. These results
+indicate that the LLM prior is most valuable before sufficient
+household-specific evidence has accumulated, after which
+Uniform prior approaches the success rate of O-STaR.
+RQ2 Target-only belief updates: Across both datasets and
+all noise settings, target-only belief updates outperform the
+Static and Push-back LLM rankings, with gains of 16.48–
+20.39 % points over Static LLM on HOMER+ and smaller
+but consistent gains on DynamicTHOR. Starting from the
+same semantic ranking, Static LLM saturates or even de-
+teriorates, and Push-back LLM improves only gradually,
+whereas O-STaR continues to improve as evidence accu-
+mulates (Fig. 4). O-STaR without IO significantly (p <
+0.05) outperformed Static LLM across all DynamicTHOR
+conditions and metrics, except for success in Normal–FN5
+and search time in Hard–FN5+FP5, and outperformed (p <
+0.05) both Static and Push-back LLM across all HOMER+
+noise settings and metrics. These results show that persistent
+belief updates adapt substantially better to household-specific
+object searches than rank-based LLM methods.
+RQ3 Incidental observations: Incidental observations pro-
+vide a further consistent gain over target-only belief up-
+dates, improving search success by 4.8–7.4 percentage points
+on HOMER+ and 3.5–6.5 percentage points on Dynam-
+icTHOR across all evaluated noise and difficulty condi-
+tions (Tab. II). This shows that observations acquired during
+previous searches provide useful cross-query evidence.
+F. Real-World Experiments
+We evaluate O-STaR on a Toyota HSR-C robot [12]
+in a laboratory mock-up household environment to assess
+geometric reasoning and real-world object search. The ex-
+periments evaluate whether LLM-derived size priors enable
+conservative pruning of physically infeasible compartments
+and whether affordance-conditioned viewpoints support re-
+liable inspection of exposed surfaces (ON SURFACE) and
+open interiors (INSIDE OPEN). We first construct an of-
+fline 3D scan following the procedure adapted from Spot-
+Compose [31] and extract furniture-anchor bounding boxes
+using Mask3D [33]. The resulting scene graph is then
+annotated with inspection affordances using DeepSeek LLM
+query [36]. SAM3 [35], combined with registered depth, is
+then used to segment concealed compartments and associated
+manipulation elements, including doors, drawers, knobs,
+and handles, which are registered in the furniture-anchored
+scene graph. We use the HSR-C’s onboard Xtion PRO
+LIVE RGB-D sensor for perception, with SAM3 serving
+as the open-vocabulary detector during object-search trials.
+O-STaR runs on Ubuntu 22.04 with ROS 2 Humble on an
+Intel Core i9-14900K, RTX 4080 GPU, and 64 GB RAM;
+the GPU is required only for SAM3 inference, while the
+remaining O-STaR components can execute on CPU-only
+hardware.
+RQ4 Geometric Feasibility Check: We first evaluate size-
+prior robustness on 10 YCB [37] objects, demonstrating
+agreement between LLM-derived and measured-size fit rat-
+ings for 106 of 110 object–compartment pairs (96.4%). Be-
+cause YCB dimensions are public, we additionally evaluate
+11 randomly selected user-supplied household objects with
+potentially variable dimensions. Across the 11 object queries
+with reference fit constraints, hard pruning yields 14 true
+positives, 0 false positives, and 38 false negatives. Of these
+false negatives, 27 (71.1%) are still rated low, such that 41
+of 52 infeasible pairs (78.8%) are either pruned or down-
+weighted. Importantly, no feasible location is hard-pruned,
+indicating conservative geometric filtering while prioritizing
+feasible concealed spaces over infeasible ones.
+RQ5 Real-world Object Search using Inspection Affor-
+dances:
+Following the personality-conditioned household
+simulation framework of PerSim [25], we generate a deter-
+ministic sequence of 30 temporal scene-graph states over
+six directly inspectable locations comprising four exposed
+surfaces and two open shelves. Using PerSim-derived place-
+
+
+Success (%) / visits per episode / time per episode (s)
+Dataset
+Method
+Clean
+FN5
+FN5+FP5
+HOMER+ [1]
+All households
+(A,B,C)
+Uniform Prior + belief + incidental
+91.74/1.36/238.4
+87.19/1.50/256.0
+85.20/1.47/258.6
+Static LLM ranking
+69.13/2.63/367.1
+66.04/2.73/377.2
+63.43/2.54/357.8
+Push-back LLM ranking
+76.26/1.98/302.0
+72.52/2.12/315.9
+71.81/1.99/304.8
+O-STaR w/o IO
+89.52/1.45/250.2
+84.56/1.62/268.9
+79.91/1.66/277.1
+O-STaR (LLM prior+belief+incidental)
+94.35/1.29/231.1
+89.69/1.44/250.4
+87.28/1.44/253.1
+DynamicTHOR [2]
+Normal (50)
+Uniform Prior + belief + incidental
+62.47/4.45/309.1
+58.23/4.76/330.4
+50.27/4.46/333.3
+Static LLM ranking
+76.60/4.08/257.2
+72.53/4.40/276.6
+67.97/3.65/242.9
+Push-back LLM ranking
+78.03/3.50/219.9
+73.47/3.90/244.9
+70.00/3.34/223.1
+O-STaR w/o IO
+80.70/3.11/217.2
+75.43/3.54/245.1
+71.97/3.11/225.7
+O-STaR (LLM prior+belief+incidental)
+86.73/2.57/172.6
+81.97/2.96/199.1
+77.80/2.67/189.4
+DynamicTHOR [2]
+Hard (50)
+Uniform Prior + belief + incidental
+39.50/5.18/423.8
+37.97/5.27/432.3
+29.70/4.83/440.7
+Static LLM ranking
+61.63/4.70/342.8
+58.70/4.89/354.0
+56.63/4.05/325.2
+Push-back LLM ranking
+63.20/4.27/319.3
+59.83/4.50/334.9
+58.17/3.75/311.2
+O-STaR w/o IO
+64.57/3.75/325.4
+61.60/3.95/337.6
+59.20/3.56/321.1
+O-STaR (LLM prior+belief+incidental)
+69.27/3.43/297.3
+65.50/3.66/314.5
+62.67/3.34/301.1
+TABLE II. Long-term object-search performance on HOMER+ and DynamicTHOR under clean, FN5, and FN5+FP5 observations.
+Each entry reports success rate (%), mean inspected locations (visits), and mean simulated episode time (s); bold denotes the best result
+per condition. HOMER+ results aggregate 5,400 episodes, while each DynamicTHOR difficulty subset aggregates 3,000 episodes. On
+DynamicTHOR, paired Wilcoxon signed-rank tests across 50 scenes showed that O-STaR with IO significantly outperformed Static LLM,
+Push-back LLM, and O-STaR w/o IO i.e. without incidental observations in all three noise settings (Holm-adjusted p < 0.05). On
+HOMER+, the same comparisons were significant across nine household–schedule runs (Holm-adjusted p < 0.05), although these runs
+cover only three distinct households.
+200
+400
+600
+0%
+20%
+40%
+60%
+80%
+100%
+Search episode
+Cumulative actual success
+Household A
+200
+400
+600
+Search episode
+Household B
+200
+400
+600
+Search episode
+Household C
+O-STaR
+O-STaR w/o IO
+Uniform Prior + belief + incidental
+Push-back LLM
+Static LLM
+Mean across seeds 42–44
+Fig. 4: Cumulative search success over the 600 search episodes for HOMER+ in each household under 5% false negatives and 5% false
+positives, with 600 s search budget. Curves show means over seeds 42, 43, and 44. The LLM prior provides high initial success, while
+persistent belief updates improve success over the static and push-back rankings as observations accumulate. The uniform prior approaches
+the O-STaR methods only after a longer initial learning period.
+Fig. 5: Real-world inspection of concealed search locations.
+O-STaR uses the inferred manipulation affordance to access door-
+enclosed compartments with different opening directions and draw-
+ers before inspecting their interiors for the target object.
+ments reduces experimenter bias from manually designed
+object–location sequences. From the 11 household objects
+used in RQ4, we select five objects—a Pringles can, joystick
+controller, football, purple binder, and handbag—and search
+for each three times. Before each trial, all five objects are
+staged according to the corresponding scene-graph state,
+while the robot searches only for the scheduled target.
+Method
+Success
+Visits
+Time(s)
+Centered
+8/15 (53.3%)
+3.20±2.21
+110.94±80.96
+Nominal Affordance
+11/15 (73.3%)
+2.93±2.19
+191.92±176.34
+Affordance-conditioned Clutter-aware
+13/15 (86.7%)
+2.20±1.57
+142.16±139.19
+TABLE III. Real-robot search results over 15 trials per method.
+Visits and time are reported per search episode as mean ± standard
+deviation.
+We compare three inspection strategies: a furniture-centered
+viewpoint, a nominal affordance-conditioned viewpoint, and
+affordance-conditioned clutter-aware viewpoints under iden-
+tical conditions, with independent persistent belief states
+initialized from the same prior.
+As shown in Tab. III, the furniture-centered baseline
+succeeds in 8/15 trials (53.3%), while scene-graph affor-
+dances enable nominal affordance-conditioned inspection,
+increasing success to 11/15 (73.3%). Affordance-conditioned
+
+
+clutter-aware refinement further increases success to 13/15
+searches (86.7%). It also requires the fewest visits, with
+2.20 visits compared with 3.20 and 2.93, respectively. These
+real-world experiments demonstrate that O-STaR transfers
+its sparse scene-graph representation and search reasoning to
+physical robotic object search, while affordance-conditioned
+inspection and belief-aware recovery improve search success
+over naive furniture-centered views. Furthermore, as shown
+in Fig. 5, we performed qualitative real-world searches
+in concealed spaces with geometric feasibility checks and
+execution of perception-inferred manipulation affordances
+for interior inspection.
+VI. CONCLUSION
+We presented O-STaR, an open-vocabulary object-search
+framework
+for
+persistent
+belief-driven
+reasoning
+over
+sparse, furniture-anchored scene graphs. O-STaR com-
+bines language-model semantic initialization with Dirichlet–
+categorical updates from target and incidental observations.
+Long-term experiments show that semantic priors improve
+early search, while persistent updates outperform static and
+push-back LLM rankings as evidence accumulates. The
+uniform-prior ablation further shows that, given sufficient ob-
+servations, the belief formulation can learn effective object–
+location patterns without semantic initialization. Inciden-
+tal observations provide additional gains without dedicated
+inspections. In real-world experiments, LLM-derived size
+priors conservatively prune infeasible locations, while scene-
+graph affordances support embodied object search through
+affordance-conditioned inspection and clutter-aware refine-
+ment. Overall, O-STaR enables robot-agnostic object search
+directly on a sparse scene graph without requiring a dense
+3D semantic map.
+VII. ACKNOWLEDGMENTS
+ChatGPT 5.6 Sol was used for language editing, grammat-
+ical checks, and graphical refinement of Fig. 1.
+REFERENCES
+[1] M. Patel, A. G. Prakash, and S. Chernova, “Predicting routine object
+usage for proactive robot assistance,” in Proc. of Conf. on Robot
+Learning (CoRL), 2023.
+[2] C. Wang, D. Wang, D. Wang, X. Li, Y. Li, and H. Liu, “Dynam-
+icTHOR: A scalable dataset of human-centric dynamic scenes for
+embodied ai,” Scientific Data, vol. 13, no. 1, 2026.
+[3] A. J. Miller, “Understanding clutter: Geographies of everyday homes
+and objects,” Ph.D. dissertation, University of Leeds, 2018.
+[4] A. Hochschild and A. Machung, The second shift: Working families
+and the revolution at home.
+Penguin, 2012.
+[5] Q. Gu, A. Kuwajerwala, S. Morin, K. M. Jatavallabhula, B. Sen,
+A. Agarwal, C. Rivera, W. Paul, K. Ellis, R. Chellappa, et al.,
+“Conceptgraphs: Open-vocabulary 3d scene graphs for perception and
+planning,” in Proc. of the IEEE Intl. Conf. on Robotics & Automation
+(ICRA), 2024.
+[6] P. Liu, Y. Orru, J. Vakil, C. Paxton, N. M. M. Shafiullah, and L. Pinto,
+“Ok-robot: What really matters in integrating open-knowledge models
+for robotics,” arXiv preprint, 2024.
+[7] K. Zheng, A. Paul, and S. Tellex, “A system for generalized 3d
+multi-object search,” in Proc. of the IEEE Intl. Conf. on Robotics
+& Automation (ICRA).
+IEEE, 2023.
+[8] D. Qiu, W. Ma, Z. Pan, H. Xiong, and J. Liang, “Open-vocabulary mo-
+bile manipulation in unseen dynamic environments with 3d semantic
+maps,” arXiv preprint, 2024.
+[9] D. Honerkamp, M. B¨uchner, F. Despinoy, T. Welschehold, and A. Val-
+ada, “Language-grounded dynamic scene graphs for interactive object
+search with mobile manipulation,” IEEE Robotics and Automation
+Letters (RA-L), 2024.
+[10] P. Liu, Z. Guo, M. Warke, S. Chintala, C. Paxton, N. M. M. Shafiullah,
+and L. Pinto, “Dynamem: Online dynamic spatio-semantic memory for
+open world mobile manipulation,” arXiv preprint, 2024.
+[11] B. Bogenberger, O. Harrison, O. Dahanaggamaarachchi, L. Brunke,
+J. Qian, S. Zhou, and A. P. Schoellig, “Where did i leave my
+glasses? open-vocabulary semantic exploration in real-world semi-
+static environments,” IEEE Robotics and Automation Letters (RA-L),
+vol. 11, no. 3, 2026.
+[12] T. Yamamoto, T. Nishino, H. Kajima, M. Ohta, and K. Ikeda, “Human
+support robot (hsr),” in ACM SIGGRAPH 2018 emerging technologies,
+2018.
+[13] A. Aydemir, K. Sj¨o¨o, J. Folkesson, A. Pronobis, and P. Jensfelt,
+“Search in the real world: Active visual object search based on spatial
+relations,” in Proc. of the IEEE Intl. Conf. on Robotics & Automation
+(ICRA).
+IEEE, 2011.
+[14] L. Kunze, K. K. Doreswamy, and N. Hawes, “Using qualitative spatial
+relations for indirect object search,” in Proc. of the IEEE Intl. Conf. on
+Robotics & Automation (ICRA).
+IEEE, 2014.
+[15] M. Hanheide, C. Gretton, R. Dearden, N. Hawes, J. L. Wyatt,
+A. Pronobis, A. Aydemir, M. G¨obelbecker, and H. Zender, “Exploiting
+probabilistic knowledge under uncertain sensing for efficient robot
+behaviour,” in Proc. of the Intl. Conf. on Artificial Intelligence (IJCAI),
+2011.
+[16] A. Wandzel, Y. Oh, M. Fishman, N. Kumar, L. L. Wong, and S. Tellex,
+“Multi-object search using object-oriented pomdps,” in Proc. of the
+IEEE Intl. Conf. on Robotics & Automation (ICRA).
+IEEE, 2019.
+[17] Z. Zeng, A. R¨ofer, and O. C. Jenkins, “Semantic linking maps for
+active visual object search,” in 2020 IEEE international conference
+on robotics and automation (ICRA).
+IEEE, 2020.
+[18] N. Hawes, C. Burbridge, F. Jovan, L. Kunze, B. Lacerda, L. Mu-
+drova, J. Young, J. Wyatt, D. Hebesberger, T. Kortner, et al., “The
+strands project: Long-term autonomy in everyday environments,” IEEE
+Robotics and Automation Magazine (RAM), vol. 24, no. 3, 2017.
+[19] T. Krajn´ık, J. P. Fentanes, J. M. Santos, and T. Duckett, “Fremen:
+Frequency map enhancement for long-term mobile robot autonomy
+in changing environments,” IEEE Trans. on Robotics (TRO), vol. 33,
+no. 4, 2017.
+[20] A. Werby, C. Huang, M. B¨uchner, A. Valada, and W. Burgard,
+“Hierarchical open-vocabulary 3d scene graphs for language-grounded
+robot navigation,” Proc. of Robotics: Science and Systems (RSS), 2024.
+[21] J. Loo, Z. Wu, and D. Hsu, “Open scene graphs for open-world object-
+goal navigation,” Intl. Journal of Robotics Research (IJRR), 2025.
+[22] F. Xie, S. Schwertfeger, and H. Blum, “osmag-llm: Zero-shot open-
+vocabulary object navigation via semantic maps and large language
+models reasoning,” IEEE Robotics and Automation Letters (RA-L),
+2026.
+[23] I. Mahdi, M. Cassinelli, F. Despinoy, T. Welschehold, and A. Valada,
+“Relational semantic reasoning on 3d scene graphs for open world
+interactive object search,” arXiv preprint arXiv:2603.05642, 2026.
+[24] M. Patel and S. Chernova, “Proactive robot assistance via spatio-
+temporal object modeling,” in Proc. of Conf. on Robot Learning
+(CoRL).
+PMLR, 2023.
+[25] X. Li, Y. Wang, H. Xiao, K. Smith, G. Y. Ye, and E. J. Du, “When to
+personalize household object search: A rigidity-gated hybrid policy,”
+arXiv preprint arXiv:2607.00022, 2026.
+[26] A. Chikhalikar, A. A. Ravankar, J. V. S. Luces, and Y. Hirata,
+“Enhancing object search in indoor spaces via personalized object-
+factored ontologies,” in Proc. of the IEEE/RSJ Intl. Conf. on Intelligent
+Robots and Systems (IROS).
+IEEE, 2025.
+[27] K. Zheng, Y. Sung, G. Konidaris, and S. Tellex, “Multi-resolution
+POMDP planning for multi-object search in 3d,” in Proc. of the
+IEEE/RSJ Intl. Conf. on Intelligent Robots and Systems (IROS), 2021.
+[28] C. Koc and S. Sariel, “Object-aware interactive perception for tabletop
+scene exploration,” Journal on Robotics and Autonomous Systems
+(RAS), 2024.
+[29] N. Dengler, J. M¨ucke, R. Menon, and M. Bennewitz, “Efficient
+manipulation-enhanced semantic mapping with uncertainty-informed
+action selection,” in Proc. of the IEEE-RAS Intl. Conf. on Humanoid
+Robots, 2025.
+[30] F. Schmalstieg, D. Honerkamp, T. Welschehold, and A. Valada,
+“Learning hierarchical interactive multi-object search for mobile ma-
+nipulation,” IEEE Robotics and Automation Letters (RA-L), 2023.
+
+
+[31] O. Lemke, Z. Bauer, R. Zurbr¨ugg, M. Pollefeys, F. Engelmann, and
+H. Blum, “Spot-compose: A framework for open-vocabulary object
+retrieval and drawer manipulation in point clouds,” arXiv preprint,
+2024.
+[32] R. Menon, Y. Schmiede, M. Bennewitz, and H. Blum, “Open-
+vocabulary and semantic-aware reasoning for search and retrieval of
+objects in dynamic and concealed spaces,” in Perception and Planning
+for Mobile Manipulation in Changing Environments (IROS 2025)
+Workshop, 2025.
+[33] J. Schult, F. Engelmann, A. Hermans, O. Litany, S. Tang, and B. Leibe,
+“Mask3d: Mask transformer for 3d semantic instance segmentation,”
+in Proc. of the IEEE Intl. Conf. on Robotics & Automation (ICRA).
+IEEE, 2023.
+[34] D. Rozenberszki, O. Litany, and A. Dai, “Language-grounded indoor
+3d semantic segmentation in the wild,” in Proc. of the Europ. Conf. on
+Computer Vision (ECCV), 2022.
+[35] N. Carion et al., “Sam 3: Segment anything with concepts,” arXiv
+preprint arXiv:2511.16719, 2025.
+[36] A. Xu, B. Lin, B. Xue, B. Wang, B. Xu, B. Wu, B. Zhang, C. Lin,
+C. Dong, C. Ling, et al., “Deepseek-v4: Towards highly efficient
+million-token context intelligence,” arXiv preprint arXiv:2606.19348,
+2026.
+[37] B. Calli, A. Singh, J. Bruce, A. Walsman, K. Konolige, S. Srinivasa,
+P. Abbeel, and A. M. Dollar, “Yale-cmu-berkeley dataset for robotic
+manipulation research,” Intl. Journal of Robotics Research (IJRR),
+vol. 36, no. 3, 2017.

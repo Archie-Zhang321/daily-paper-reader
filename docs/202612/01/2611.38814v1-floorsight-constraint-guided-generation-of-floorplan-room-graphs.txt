@@ -1,0 +1,1091 @@
+Title: FloorSight: Constraint-Guided Generation of Floorplan Room Graphs
+
+URL Source: https://arxiv.org/pdf/2611.38814v1
+
+Published Time: Tue, 01 Dec 2026 02:18:20 GMT
+
+Number of Pages: 22
+
+Markdown Content:
+# FloorSight: Constraint-Guided Generation of Floorplan Room Graphs 
+
+## Harmanjot Singh 1,* Konstantinos Divriotis 1 Michalis Vazirgiannis 1,2
+
+> 1
+
+Mohamed bin Zayed University of Artificial Intelligence 
+
+> 2
+
+LIX, CNRS, ´ Ecole Polytechnique, IP Paris   
+
+> {harmanjot.singh, konstantinos.d, michalis.vazirgiannis }@mbzuai.ac.ae
+
+## Abstract 
+
+Floorplan design begins with topology. A room graph records which rooms share a wall and which connect by a door or passage, and it fixes circulation, privacy and zoning before any geometry is drawn. Most learned layout gen-erators take this graph as input. The requirements a user places on a home, such as an en-suite bathroom or a kitchen reachable without crossing a bedroom, are properties of this graph that can be checked exactly, so graph generation is the stage at which they can be guaranteed. We study how to generate room graphs that meet a user’s brief, especially briefs that are rare in the training data, where published graph generators reach a success rate of at most 0.27. A generator that builds a graph step by step does not know which requirements are already met, which are still open and which it has made impossible. We show that for floor-plan requirements this status can be computed exactly at ev-ery step by checking the sparsest and densest completions of the partial graph, and that standard message-passing en-coders provably cannot infer it in general. We therefore feed the status to a masked graph generator and train it on real plans alone, with no reward or solver. Without a certifier, this lifts success on rare briefs from 0.10 to 0.47, while a more expressive encoder without the status stays at 0.11. With exact certifiers that guarantee the brief, the status cuts repair edits by 45% and the draws needed by filtering about fivefold. Downstream, certified graphs nearly double the briefs met in floorplans drawn by a diffusion-based layout generator, compared with unconstrained sampling. Supply-ing the exact feasibility status thus lets a learned generator meet rare user requirements under a guarantee, with far less correction. 
+
+## 1. Introduction 
+
+Floorplans are planned as graphs, and users express re-quirements. A residential floorplan starts as a bubble dia-
+
+> *Corresponding author.
+
+gram, a graph of which rooms share a wall and which open onto each other. This graph fixes circulation, privacy and zoning, and most learned layout generators take it as in-put [15, 36, 41]. Requirements such as an en-suite bathroom or a kitchen reachable without crossing a bedroom form a 
+
+brief . A brief can be checked exactly on this graph, so it can be guaranteed when the graph is generated. 
+
+Generators fail on rare briefs. We build a room-graph corpus from ResPlan [1] and MagicPlan [14] (Sec. 3) and test on the 584 hard MagicPlan programs (room lists), whose brief is rare, as fewer than 5% of the training plans with the same rooms meet it. Five published graph genera-tors conditioned on the brief [25, 31, 47, 50, 53] reach a suc-cess rate (valid and meeting the brief) of at most 0.27 and our own masked generator 0.105, although 0.834 of these briefs can be met (Tabs. 1 and 2). Constrained decoding and projection act on the sampler [19, 20, 31, 43, 59], but never tell the network which requirements it can still meet. 
+
+Telling the generator its feasibility status. For a partial graph, each requirement is already met, still open, or dead, meaning that no completion can meet it. Most floorplan re-quirements are monotone, as added walls and openings ei-ther never break them (connectivity, reachability) or never help them (bans, caps). For these the status follows exactly from the sparsest and densest completions (Lemma 1), yet encoders bounded by 1-WL [51] cannot infer it in general (Sec. 5.1). We therefore give the status to the generator as an input (Fig. 1) and train it by hindsight on real plans, us-ing the requirements each plan itself meets. No reward or solver is needed, since a plan’s own outcomes never kill a requirement it meets (Lemma 2). 
+
+Exact certifiers do less work. Sampling alone guaran-tees nothing, so we pair the model with an exact certifier, either a sequential status guard that vetoes outcomes that would kill a requirement, minimum-edit SMT repair as in 1arXiv:2611.38814v1 [cs.CV] 28 Nov 2026 NSPSG [59], or generate-and-filter. The status input re-duces the work of all three. The guard’s departure from exact conditional sampling falls more than threefold, repair needs 45% fewer edits, and filtering needs about five times fewer draws on hard briefs (Sec. 6.1). 
+
+Contributions. 
+
+• Corpus and benchmark. We merge ResPlan and Magic-Plan into one corpus of 73,581 plans with wall, door and passage labels, and score generators by brief rarity. • FloorSight. A masked graph generator, trained on real plans alone, that generates room graphs meeting a user’s brief. At every step it is told which requirements are met, open or dead. For monotone requirements this status is exact, and standard message-passing encoders provably cannot infer it in general (Sec. 5). • Results. Without a certifier, the status lifts success on hard briefs from 0.105 to 0.467, while a more expressive encoder without it stays at 0.112. With a certifier, ev-ery returned graph meets the brief, and HouseDiffusion turns these graphs into floorplans that meet nearly twice as many briefs as with unconstrained sampling (Sec. 7). 
+
+## 2. Related work 
+
+Floorplans from graphs and graphs for floorplans. 
+
+Most learned floorplan generators draw geometry from a room graph or from user constraints, including House-GAN++ [36], Graph2Plan [15], HouseDiffusion [41], later diffusion models [16] and language models trained with verifiable rewards [22]. Fewer generate the graph itself or bypass it. Merrell et al . sample adjacencies from a Bayesian network learned from real plans [34], BubbleFormer gen-erates bubble diagrams in a given boundary [45], Xia et al . grow user-seeded graphs with DGMG [50], MaskPLAN completes partial plans [57], and language models map text or constraints to layouts [23, 30, 40]. None of these certifies that its output meets the user’s requirements and validity, or reports results by how often the data supports a request. 
+
+Constrained graph and layout generation. Autoregres-sive [25, 53] and diffusion [47] graph generators fit the data without hard constraints. Conditioned graph generators fur-ther steer sampling toward target node or global attributes, for example via feature-conditioned latent diffusion [11]. Such constraints are enforced by masking invalid actions, as for molecular valency [28], or by projecting the diffusion state onto a constraint set [31, 43], as also done for discrete sequences [6]. NSPSG projects with an SMT solver inside the reverse process [59], and NSGGM uses one to assem-ble learned proposals into certified molecules [12]. Lay-out models constrain decoding [19, 20]. All of these act on the generator’s state or output, and none tells the network whether its partial graph can still satisfy a requirement. 
+
+Feasibility in sequential generation. Controlled text generation learns the probability that a prefix’s completion satisfies a constraint and reweights the base model [33, 52], or computes it exactly under a tractable surrogate for lex-ical or regular constraints [55, 56]. Completion engines mask tokens after which no valid program can follow [39], shields override actions that would violate a temporal speci-fication [2], and sequential Monte Carlo steers a model with prefix potentials and importance weights [24, 29, 60], since masking alone distorts the conditional [38]. In this tradition, our guard is a sound mask with exact weights for global graph requirements such as connectivity and reachability. Mention Flags feed a text decoder whether each required word has appeared yet [48], but cannot mark a constraint as impossible. Program synthesis conditions on the execu-tion state of a partial program [8, 10], and hindsight rela-beling trains on the goals an outcome met [3, 58]. To our knowledge, no prior work trains a graph generator by hind-sight on real data while feeding it the three-valued status of global requirements and the outcomes each undecided pair can still take, or shows that this one input reduces the work of several exact certifiers at once. 
+
+## 3. A homogenized floorplan topology corpus 
+
+Sources and rooms. ResPlan [1] and the MagicPlan cor-pus released with PuzzleFusion [14] differ in room labels, units and door records, so we homogenize their vector plans into one schema with shared room classes and relation rules. Every room maps to one of 11 classes C (living, bedroom, kitchen, dining, bathroom, circulation, study, storage, util-ity, balcony and stair), and plans with an unmappable or invalid room are excluded. This keeps 9,365 of 17,000 Re-sPlan and 64,216 of 77,756 MagicPlan records, a total of 73,581 plans with 446,829 rooms (Sec. A). 
+
+Adjacency and access. Two rooms are adjacent (they share a wall) when facing, nearly parallel boundary seg-ments lie at most a wall’s thickness apart and overlap long enough outside any third room. Door and passage records are matched to these walls, and a pair has access when it has a door or a passage. A pair with no recorded opening has none, but if a nearby record is unmatched, the affected pairs are left unlabeled (4% of ResPlan and 41% of MagicPlan training access pairs). 
+
+Splits and evaluation cohort. Exact duplicates under ro-tation and reflection are removed, and the variants of one geometry are hashed as one family into an 80/10/10 split (58,966, 7,414 and 7,201 plans). As briefs need door and 2(a) Sampling with status                                                          
+
+> program P
+> KLBBBa
+> brief S
+> en-suite door no bath-kitchen opening kitchen reachable from living
+> + validity
+> KLBBa B
+> partial graph st
+> one step of the generator
+> qθ(oij |st,P,S,st( st))
+> commit Ctguard
+> status oracle
+> en-suite door OPEN
+> no bath-kitchen opening OPEN
+> kitchen reachable from living MET
+> validity OPEN
+> pairs: B-Ba needs a door, K-Ba no opening
+> st( st)
+> st+1
+> after T=16
+> steps exact certifier
+> repair or filter
+> certified G
+> or: infeasible or abstain layout generator
+> (b) Training by hindsight
+> real plan G⋆
+> its own brief S⋆
+> mask
+> sqθ(oij |s, P,S⋆,st( s))
+> status oracle
+> what G⋆meets is never DEAD
+> st( s)
+> masked cross-entropy with G⋆
+> (c) The generator qθ(status model)
+> rooms requirements pair states shaded: the status from the oracle
+> Transformer
+> over the rooms
+> symmetric pair head
+> pair states
+> ∅
+> qθ(oij ), five outcomes
+> Kkitchen Lliving Bbedroom Ba bathroom wall door passage door + passage undecided ∅none just committed
+
+Figure 1. FloorSight. (a) Sampling. Given a program P and a brief S, the generator qθ decides random sets Ct of undecided pairs over 
+
+T =16 steps. After each step the status oracle states whether each requirement is MET , OPEN or DEAD and which outcomes each undecided pair may still take. An exact certifier returns a certified graph, reports the brief infeasible or abstains. (b) Hindsight training on real plans with their own brief S⋆, which is never DEAD . (c) The status enters the generator as requirement flags and allowed outcomes (shaded). 
+
+passage labels, we evaluate on the 1,988 complete test pro-grams (822 ResPlan, 1,166 MagicPlan), which have no un-labeled door or passage pair and whose room list matches at least one complete training plan. 
+
+## 4. Problem: room graphs under a brief 
+
+Programs and room graphs. A program P =(c1, . . . , c n) with ci ∈ C and n ≤ 17 lists the rooms of a plan in no meaningful order. The output is a typed room graph G = ( V, o ) on the rooms V = {1, . . . , n }, in which every pair e = {i, j } of E =  V
+
+> 2
+
+ takes one of five outcomes 
+
+oe ∈ Σ = {NONE , WALL , WALL +DOOR , WALL +PASSAGE ,
+
+WALL +DOOR +PASSAGE }, so an opening always needs a shared wall. Its wall graph holds the pairs with a wall, its ac-cess graph those with a door or passage. Generation is thus edge-label prediction on typed nodes. Relabeling identical rooms gives the same plan, so models must be permutation equivariant and are evaluated up to relabeling. Accounting for permutation symmetries is a core requirement in deep graph generative modeling [5]. 
+
+Requirements and task. A requirement is a predicate 
+
+R(G) ∈ { 0, 1} on room graphs. Validity asks that the ac-cess graph be connected, that shared rooms connect without crossing a private room (bathroom, bedroom, storage or bal-cony), that every private room be reachable from a shared room via at most one other private room, and that the wall graph plus an exterior node joined to every bedroom and living room be planar. Real plans pass all four 96% of the time. A user brief S is a conjunction of possibly negated atoms of seven kinds, namely pair relations, type counts, room and type degrees, distances, reachability avoiding a room type and walk-through-free rooms (Sec. B). With R
+
+the validity requirements and the atoms of S, a graph is cer-tified , written G | = R, when R(G) = 1 for every R ∈ R .Given P and S, the task is to return certified graphs close to real plans, ideally samples of p(G | P , G | = R) for a model 
+
+p of real plans, or report the brief infeasible. 
+
+The brief and its support. Our evaluation brief applies six requests wherever the program allows them, namely (B1) no bedroom door to the kitchen, (B2) at least one en-suite bedroom–bathroom door, (B3) no walk-through bed-room, (B4) at least three openings in the living room, (B5) a kitchen reachable from the living room without passing a bedroom, and (B6) no bathroom opening into the kitchen. This brief is never used in training. The support of a brief is the share of complete training plans with the same pro-gram that meet it, grouped into four strata (none, below 5%, 5–50%, at least 50%). Hard briefs are those of the 584 MagicPlan test programs with support below 5%, and 97 of them cannot be met, so no method can exceed 0.834 there. ResPlan has only 10 such programs, and a second, held-out brief tests its rare briefs (Sec. 6.2). 
+
+Partial graphs and status. A generator builds the graph pair by pair, so it holds a partial graph s in which some pairs are undecided, and a completion of s decides them all. We order graphs by inclusion of walls, doors and pas-sages. A requirement is monotone up if adding structure never breaks it, as for connectivity, reachability and mini-mum counts, and monotone down if adding structure never helps, as for bans, count caps and planarity. Every validity requirement and every atom of our briefs is one of the two or reduces to them (Sec. C). Let s− set every undecided pair to NONE , let s+ set it to its largest outcome still consistent 3partial graph s                   
+
+> KLBBa B
+> s−
+> add nothing
+> ≤
+> any completion G≤
+> s+
+> add everything every completion lies in between holds in requirement s−s+status
+> en-suite door ( ↑)×✓OPEN
+> no bath-kitchen opening ( ↓)✓×OPEN
+> kitchen reachable from living ( ↑)✓✓MET
+> closed kitchen ( ↓)××DEAD
+
+Figure 2. Status from two extreme completions. For s of Fig. 1, 
+
+s− adds nothing and s+ adds everything. Every completion lies between them, so a requirement that added structure never hurts (↑) is MET if it holds in s− and DEAD if it fails in s+, with roles swapped for ↓ (Lemma 1). 
+
+with s, and let s[e←o] decide pair e as o. For a monotone-up 
+
+R the status of R at s is 
+
+st R(s) = 
+
+ 
+
+> MET
+
+R(s−) = 1 , 
+
+> DEAD
+
+R(s+) = 0 , 
+
+> OPEN
+
+otherwise ,
+
+(1) with s− and s+ swapped for monotone-down R.
+
+Lemma 1 (Exact status) . For monotone-up R, R holds in every completion of s iff R(s−) = 1 , and in some comple-tion iff R(s+) = 1 (swap for monotone-down). Proof. Every completion G of s satisfies s− ≤ G ≤ s+, and both are completions, so R(s−) ≤ R(G) ≤ R(s+).An exhaustive check against all completions of small partial graphs found no mismatch in 8,640 cases. Conjunc-tions follow Kleene’s three-valued logic [21]. Like approxi-mations of certain answers in incomplete databases [18, 27], this is sound but not complete, since two open requirements may be jointly unsatisfiable. Hence a brief with a require-ment DEAD on the empty partial graph is flagged infeasible before any sampling. 
+
+## 5. Status-guided generation 
+
+Backbone. A masked edge generator [7] draws an or-dered partition C = ( C1, . . . , C T ) of E uniformly at ran-dom rather than by confidence, with cosine-scheduled sizes (T =16 ). Unlike confidence- or progress-aware unmasking schedules in discrete masked diffusion [35], random parti-tioning decouples step ordering from model certainty when hard feasibility constraints are enforced. Step t decides the pairs of Ct,
+
+pθ (G | C) = 
+
+> T
+
+Y
+
+> t=1
+
+Y
+
+> e∈Ct
+
+qθ
+
+ oe | st−1, P, S, (2) where s0 is the empty partial graph and st = st−1 ∪{oe}e∈Ct , with pθ (G) = EC pθ (G | C). Each 
+
+qθ (· | s, P, S) is a distribution over Σ factorized as 
+
+P (wall) P (door | wall) P (passage | wall) , computed by a symmetric pair head on a Transformer [46] over the rooms without positional encodings. An adapter adds an embed-ding of every atom of the brief to the rooms and pairs it names. The backbone is trained by masked likelihood on real plans with hindsight briefs, whose atoms are drawn from a template given the program and take their polarity from the plan, so that the plan satisfies its own brief [3, 58]. 
+
+5.1. The status model 
+
+Whether a requirement such as connectivity survives the next decision is a global question, since closing a pair kills connectivity exactly when it is a bridge of the access graph of s+. Our encoder cannot see this. Section C gives two par-tial graphs that 1-WL-bounded message passing cannot sep-arate [54], so they get identical room embeddings and pair scores although only one has such a bridge. We therefore supply the status as an input, and Sec. 6.2 shows that a more expressive encoder does not make up for it. This aligns with theoretical analyses showing that standard message-passing networks and graph transformers face strict expressive lim-its when resolving global combinatorial properties such as connectivity and shortest-path reachability without explicit structural encoding [37]. 
+
+Input. For a partial graph s, the status oracle returns the status of every requirement in force and, for every unde-cided pair e, the outcomes that keep every requirement alive, 
+
+st( s) = 
+
+ st R(s)
+
+> R∈R
+
+,   ˆAe(s)
+
+> e
+
+
+
+,
+
+Ae(s) = o ∈ Σ : st R(s[e←o]) ̸ = DEAD ∀R ∈ R ,
+
+(3) where ˆAe(s) ⊇ A e(s) is a cheaper over-approximation that tests each outcome on s− against the monotone-down re-quirements only. Each atom’s embedding receives its MET 
+
+and DEAD flags, four added embeddings carry those of the validity requirements, and each undecided pair’s em-bedding receives its five allowed bits. The status model 
+
+qθ (oe | s, P, S, st( s)) replaces qθ in Eq. (2) with the same encoder, heads and loss. 
+
+Hindsight training. For a training plan G⋆ with a hind-sight brief S⋆, we hide a random cosine-rate subset M ⊆ E
+
+of its pairs, giving the partial graph sM , and minimize 
+
+L(θ) = − EG⋆,S⋆,M 
+
+X
+
+> e∈M
+
+log qθ
+
+ o⋆e | sM , P, S⋆, st ⋆(sM ),
+
+(4) 4where st ⋆ is the status of the requirements R⋆ that G⋆
+
+meets, namely the validity requirements it passes and the atoms of S⋆.
+
+Lemma 2 (Hindsight consistency) . No requirement of R⋆
+
+is DEAD at sM , and o⋆e ∈ A e(sM ) for every e ∈ M .Proof. G⋆ completes both sM and sM [e←o⋆e ] and meets ev-ery R ∈ R ⋆, so by Lemma 1 no R is DEAD at either. The targets are therefore always allowed outcomes, so Eq. (4) teaches the model which pairs must still carry which outcome without any reward or solver. 
+
+5.2. Certifiers 
+
+The status model raises the chance that a draw meets the brief but guarantees nothing. A certifier turns draws into certified graphs, and all three below are exact and apply un-changed to both the status model and the plain backbone. 
+
+Status guard. Inside step t the guard decides the pairs of Ct one after another and writes each outcome into the current partial graph s. For pair e it samples the model’s step-t distribution restricted to the exact allowed set, 
+
+qg(o | s) = qθ (o | st−1, ·) 1[o ∈ A e(s)] 
+
+Ze(s) , (5) where Ze(s) = P 
+
+> o′∈A e(s)
+
+qθ (o′ | st−1, ·) is the mass the guard keeps. If Ae(s) is empty the guard abstains, and if a requirement is already DEAD at s0 it reports the brief infea-sible. 
+
+Proposition 1 (Certainty and exact weights) . (i) Every graph the guard returns satisfies G |= R. (ii) With 
+
+w(C, G) = Q
+
+> t
+
+Q 
+
+> e∈Ct
+
+Ze(s) (and w = 0 on abstention), self-normalized w-weighted guarded samples estimate ex-pectations under pθ (G | G | = R) ∝ pθ (G) 1[G | = R].Proof. (i) At the end no pair is undecided, so s− = s+ =
+
+G and “not DEAD ” means R(G) = 1 (Lemma 1). (ii) By Eqs. (2) and (5), pθ (G | C)/q g(G | C) = w(C, G) for every returned G, and C has the same law under both. Every G | =
+
+R with pθ (G | C) > 0 has qg(G | C) > 0, because each of its outcomes leaves G itself as a completion meeting R and is therefore allowed (Lemma 1). Importance sampling over 
+
+(C, G) then targets pθ (C, G | G | = R), whose G-marginal is the stated conditional. 
+
+Exact minimum-edit repair. A complete draw ˆG is re-placed by 
+
+Grep = arg min 
+
+> G| =R
+
+X
+
+> e∈E
+
+1oe(G)̸ = oe( ˆG), (6) the nearest certified graph in changed pairs. We solve it by SMT projection as in NSPSG [59], encoding our require-ments for Z3 [9] with lazy cuts for connectivity, planarity and path atoms. The solver has a limit of 3 s per graph. When the limit runs out (0.01–0.42% of draws) or Z3 proves the brief unsatisfiable, the draw is returned unrepaired and counts as a failure. Repair is deterministic given the draw, so its outputs cannot be reweighted. 
+
+Generate-and-filter. The model draws until G | = R, for at most 64 draws. This is exact rejection sampling from 
+
+pθ (G | G | = R) whenever it returns, at an expected cost of 
+
+1/p θ (G | = R) draws. 
+
+## 6. Experiments 
+
+Setup. All methods are evaluated on the same 1,988 com-plete test programs, with 8 draws per program for each of three generator seeds. The brief suite applies the brief of Sec. 4, which 97 programs cannot meet, so success is at most 0.951. The mined suite gives each program the hind-sight brief of its own real plan, as in training (Sec. 5), and is feasible for all but 2 programs. Intervals are 95% bootstrap intervals that resample programs with all their draws, and differences are paired on the same programs. 
+
+Metrics. A draw succeeds when it is returned, passes ev-ery validity requirement and meets every atom, so absten-tions count as failures. Abstention is the share of draws a certifier gives up on although the brief is feasible. Bias is how far a certifier pushes graphs from the model’s own con-ditional pθ (G | G | = R). It is measured on hard briefs as extra access edges per graph against exact rejection samples from it, so 0 is ideal. Realism is the maximum mean dis-crepancy (MMD 2) to real test graphs in access degree, wall clustering and wall spectrum (acc / clus / spec) [26, 53], re-ported ×10 3 only where the brief has at least 5% support and never on hard briefs, since rarer briefs ask for what the real plan lacks. For reference, real training graphs score 0.1 / 1.4 / 1.2. Cost is single-core CPU seconds per graph. 
+
+6.1. The status input under every certifier 
+
+Without a certifier, the status input lifts hard-brief success from 0.105 to 0.467 (per seed 0.38–0.56). The gain comes from meeting the brief, as on hard briefs the share of draws meeting it rises from 0.15 to 0.53 while validity stays at 0.85 and 0.84. Realism moves in both directions (Tab. 1). With a certifier every returned graph meets the brief, so the gain shows up as less correction. Generate-and-filter needs 2.9–4.0 status draws per sample on feasible hard briefs in-stead of 15–19 plain draws, so within 64 draws hard-brief success rises from 0.732 to 0.822 and abstention there falls from 0.122 to 0.014. Exact repair reaches the ceiling with 5Table 1. One status input, three exact certifiers. The same backbone with (status) and without (plain) the status input, and hard denotes the 584 hard briefs (ceiling 0.834). The guard’s importance weights reduce its bias to −0.002 (status) and +0 .026 (plain). Certifier Model Success (all) ↑ Success (hard) ↑ Abst. ↓ Bias (hard) → 0 MMD ×10 3 acc / clus / spec ↓ CPU s ↓                                                                
+
+> Sampling only plain 0.422 0.105 [0.095, 0.115] 0.000 –4.4 / 9.7 / 3.0 0.011 status 0.675 0.467 [0.444, 0.491] 0.000 –6.6 / 6.0 / 2.8 0.15 Generate-and-filter ( ≤64) plain 0.921 0.732 [0.700, 0.764] 0.032 exact 7.8 / 10.0 / 2.5 0.063 status 0.948 0.822 [0.791, 0.852] 0.004 exact 9.0 / 6.1 / 2.6 0.31 Exact min-edit repair plain 0.950 0.833 [0.803, 0.863] 0.000 +0.74 [+0.69, +0.80] 18.0 / 6.1 / 2.2 0.051 status 0.950 0.833 [0.803, 0.863] 0.000 +0.17 [+0.15, +0.19] 11.0 / 5.4 / 2.7 0.17 Guard plain 0.925 0.799 [0.769, 0.828] 0.028 +0.52 [+0.48, +0.56] 15.2 / 7.3 / 2.5 0.22 status 0.921 0.798 [0.768, 0.827] 0.032 +0.13 [+0.12, +0.15] 11.1 / 6.1 / 2.4 0.34
+
+either model, but only 27% of status draws need repair against 53% of plain draws, so the status model needs 45% fewer edits (0.38 against 0.70 changed pairs per graph). Its repaired graphs also stay closer to real access structure (Tab. 1). The guard succeeds equally often with and without the status input, since only abstention fails a guarded draw, but intervenes far less, as its effective sample size rises from 28% to 80% of the draws and the bias falls from +0 .52 to 
+
++0 .13 extra access edges. But, the status oracle raises sam-pling cost from 0.011 to 0.15 s per graph. 
+
+Where the status helps. Without a certifier, the status input raises success by 0.31–0.49 when under 50% of the training plans with the same rooms meet the brief, and by only 0.11 otherwise (Tab. 13), as the backbone’s prior al-ready favors such briefs. Under filtering, the gain is con-centrated where no such plan meets the brief (success 0.639 for plain, 0.749 for status), as the rest are near the ceiling. 
+
+6.2. Ablations and controls 
+
+The status or the encoder? PPGN pair blocks [32] lift our encoder beyond the 1-WL bound of Sec. 5.1. Adding them does not help on hard briefs (success 0.112 without the status input, against 0.105 for our encoder), while the status input lifts PPGN to 0.503 (Tab. 14). The gain comes from the information, not encoder capacity. 
+
+A held-out brief. To test whether the gain depends on our six requests, we fixed a second brief with other requests be-fore any evaluation (Tab. 15). On MagicPlan the gain recurs where no training plan meets the brief (sampling 0.08 to 0.20, filtering 0.37 to 0.72). On ResPlan, where no program has support for it, sampling stays near zero with or without the status input and only certifiers meet the brief. 
+
+Sampler variants. Sequential Monte Carlo [24] resam-ples guarded draws by their importance weights after each step. This changes little on hard briefs (success +0 .003 
+
+plain and +0 .005 status), as only abstention fails a guarded draw. GRPO fine-tuning [42] with the guard gives the high-est success among our sampling methods (0.827 against 0.798 for status + guard) but the worst realism and fewer distinct graphs among a program’s 8 draws (5.3 against 6.8), as reward fine-tuning narrows the model toward graphs that satisfy the brief. 
+
+6.3. Comparison with published generators and cer-tifiers 
+
+Generators without a certifier. The five published gen-erators reach success 0.024–0.268 on hard briefs (Tab. 2), far below the 0.834 that can be met. Their draws there are mostly valid (0.64–0.93) but rarely meet the brief (0.03– 0.34, Fig. 3). Real plans nearly always show validity but rarely a hard brief, so conditioned generators learn validity but not the brief, and retrieve-and-filter reaches only 0.370 for the same reason. 
+
+Exact certifiers distort differently. NSPSG’s SMT pro-jection inside ConStruct, exact repair and MILP decoding of the plain model’s 8 most likely certified graphs (MILP 8-best) all reach or approach the feasibility ceiling, and re-pair certifies every published generator. At the ceiling every pipeline meets the brief, so realism and cost decide between them. Repair distorts a generator’s access structure more, the further its draws are from the brief. DiGress with re-pair is the most realistic. Status + repair matches its access MMD (11.0 against 10.6) at 0.17 s per graph instead of at least 2.77 s, but not its wall structure, which DiGress sam-ples have before repair. NSPSG doubles the access MMD of status + repair (23.2 against 11.0) at 5.8 s, as ConStruct draws rarely meet the brief. MILP 8-best returns modes, not samples, and has by far the least realistic wall structure. 
+
+What the guard adds. The guard is neither the cheapest certifier nor the most successful. Repair on the same model succeeds more often at lower cost, and on the status model filtering reaches 0.822 against 0.798. Its distinct properties are exact importance weights (Proposition 1), one draw per sample and plug-in use on sampled sequential generators, 6Table 2. Published generators , alone and with a certifier, conditioned on the brief (Sec. D). †Reduced training budget (DGMG 6 epochs, Xia et al . 10 of 100 epochs), so these are lower bounds. Retrieve-and-filter returns matching training plans that meet the brief. Method Success (all) ↑ Success (hard) ↑ Mined ↑ Abst. ↓ MMD ×10 3 acc / clus / spec ↓ CPU s ↓
+
+GraphRNN [53] 0.371 0.024 0.592 0.000 0.1 / 3.5 / 2.7 0.000 + guard 0.938 0.803 0.956 0.014 12.9 / 3.1 / 2.9 0.24 + exact repair 0.951 0.834 0.997 0.000 22.1 / 1.6 / 3.5 –DGMG [25] † 0.125 0.052 0.313 0.000 16.6 / 5.2 / 2.1 0.009 + guard 0.889 0.781 0.876 0.065 76.0 / 22.3 / 11.3 0.53 + exact repair 0.950 0.833 0.995 0.000 55.5 / 2.9 / 1.9 –Xia et al . [50] † 0.192 0.037 0.405 0.000 2.8 / 16.6 / 3.0 –+ guard 0.335 0.080 0.666 0.648 1.6 / 11.4 / 3.1 –+ exact repair 0.949 0.833 0.995 0.000 26.6 / 6.2 / 3.2 –DiGress [47] 0.675 0.268 0.820 0.000 3.7 / 0.7 / 0.5 2.77 + exact repair 0.951 0.834 0.995 0.000 10.6 / 0.8 / 1.0 –ConStruct [31] 0.512 0.060 0.753 0.000 0.7 / 1.5 / 1.1 5.79 NSPSG [59] 0.951 0.834 0.997 0.000 23.2 / 1.5 / 1.4 5.83 MILP 8-best (plain model) 0.944 0.809 0.994 0.008 27.6 / 64.0 / 47.5 0.016 Retrieve-and-filter 0.808 0.370 0.951 0.151 6.1 / 0.8 / 0.6 –GRPO + guard 0.949 0.827 0.982 0.002 25.3 / 25.7 / 10.0 0.23 
+
+Ours: status + repair 0.950 0.833 0.996 0.000 11.0 / 5.4 / 2.7 0.17 
+
+Ours: status + guard 0.921 0.798 0.955 0.032 11.1 / 6.1 / 2.4 0.34 real plan GraphRNN DiGress ConStruct NSPSG plain status only status + guard status + repair                                                                 
+
+> published methods backbone FloorSight (ours)
+> ×B2, B4
+> Ba BCKL
+> ×B2, B4
+> 0/8 draws Ba BCKL
+> ×B4
+> 2/8 draws Ba BCKL
+> ×B2, B4
+> 0/8 draws Ba BCKL
+> ✓brief met
+> 8/8 draws Ba BCKL
+> ×B2, B4
+> 0/8 draws Ba BCKL
+> ✓brief met
+> 6/8 draws Ba BCKL
+> ✓brief met
+> 8/8 draws Ba BCKL
+> ✓brief met
+> 8/8 draws
+> ×B2, B4
+> Bc Ba BCKL
+> ×B2, B4
+> 0/8 draws Bc Ba BCKL
+> ×B2
+> 1/8 draws Bc Ba BCKL
+> ×B2, B4
+> 1/8 draws Bc Ba BCKL
+> ✓brief met
+> 8/8 draws Bc Ba BCKL
+> ×B2, B4
+> 0/8 draws Bc Ba BCKL
+> ✓brief met
+> 5/8 draws Bc Ba BCKL
+> ✓brief met
+> 8/8 draws Bc Ba BCKL
+> ✓brief met
+> 8/8 draws
+> ×B2
+> Ba BCDKSt
+> ×B2
+> 0/8 draws Ba BCDKSt
+> ×B2
+> 0/8 draws Ba BCDKSt
+> ×B2
+> 0/8 draws Ba BCDKSt
+> ✓brief met
+> 8/8 draws Ba BCDKSt
+> ×B2, B6
+> 1/8 draws Ba BCDKSt
+> ✓brief met
+> 5/8 draws Ba BCDKSt
+> ✓brief met
+> 8/8 draws Ba BCDKSt
+> ✓brief met
+> 8/8 draws Lliving Bbedroom Kkitchen Ddining Ba bathroom Ccirculation St study Bc balcony wall door passage door + passage
+
+Figure 3. Room graphs for rare briefs (selected examples, see Sec. F). Each method’s first returned graph for three MagicPlan programs whose brief no training plan meets, with the requests violated (B1–B6, Sec. 4) and the number of 8 draws that meet brief and validity. Without a certifier, graphs miss the en-suite door (B2) or the living-room openings (B4). The status input alone meets the brief in most draws here, and status + guard and status + repair give that same graph, while NSPSG ends with more openings than the real plan. 
+
+where it lifts GraphRNN from 0.024 to 0.803 and DGMG from 0.052 to 0.781 on hard briefs. It fails on the argmax decoder of Xia et al ., abstaining on 65% of draws. 
+
+## 7. What survives geometry? 
+
+Setup and metrics. Our guarantee holds for the room graph, so we test whether it survives drawing with House-Diffusion (HD) [41]. We retrain HD on our training split, changing only its graph interface. For each of the 1,891 pro-grams with a feasible brief, the first graph of each method and generator seed is drawn K=4 times and read back into a room graph with the relation rules of Sec. 3, which re-cover 99.7–100% of the relations of real geometry. On each read-back graph we check the brief and validity again, and a drawing keeps the brief if its read-back graph meets it, valid or not. We also report KID ×10 3 [4] of the rendered plans against real ones (lower is better, Sec. G). 
+
+Certification survives in part. Certified graphs keep the brief in 0.46–0.50 of drawings, nearly double the 0.26 of plain sampling (Fig. 4a). DiGress graphs keep it in 0.41 and real graphs in 0.23, as only half of real graphs meet it before 70.0 0.2 0.4 0.6 0.8 1.0 brief met (share of graphs / drawings) Status + guard (ours) Status + exact repair (ours) MILP 8-best NSPSG Plain + exact repair Plain + guard DiGress Plain, sampling Real graph     
+
+> 0.49 0.49 0.48 0.49 0.48 0.48 0.41 0.26 0.23
+> (a) brief before and after drawing
+> input graph drawn plan
+> 0<5 5-50 ≥50 support of the brief in training plans (%) 0.4 0.5 0.6 0.7 0.8 0.9 brief kept after drawing
+> plain + guard
+> NSPSG
+> status + guard
+> status + guard, hindsight briefs
+> (b) rare briefs are lost in drawing
+
+Figure 4. What survives HouseDiffusion drawing (HD seed 1, the 1,891 feasible briefs). (a) Brief met before and after drawing. (b) Brief kept for certified inputs by support stratum on MagicPlan (95% intervals), with each program’s own hindsight brief in gray. real plan DiGress NSPSG plain status + guard                                      
+
+> published methods backbone FloorSight (ours)
+> ×B2, B4 ×B4, B5
+> 0/4 drawings
+> ×B4
+> 0/4 drawings
+> ×B2, B4, B5
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B2, B4 ×B2, B4
+> 0/4 drawings
+> ✓brief kept
+> 1/4 drawings
+> ×B2, B4, B5
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B2 ×B2
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B2, B6
+> 0/4 drawings
+> ✓brief kept
+> 3/4 drawings Lliving Bbedroom Kkitchen Ddining Ba bathroom Ccirculation St study Bc balcony door door the brief needs, not connecting its rooms
+
+Figure 5. Drawing the graphs of Fig. 3 (selected examples). Each graph is drawn four times, and each cell shows the first drawing keeping the brief, or else the first. Footers give the requests violated (B1–B6, Sec. 4), black if the graph misses them and red if drawing loses them, and how many of the four drawings keep it. Red bars are doors a lost request needs that the drawing does not connect to both rooms. 
+
+drawing. All certifiers are within 0.005 of status + guard in single drawings, so what survives depends on the certificate, not on the certifier. Validity after drawing is 0.21–0.26 for every input, real graphs included, almost entirely because dropped openings disconnect the access graph (connected in 0.21–0.27 of drawings, planar in at least 0.98). Image realism follows graph realism (KID 58.5 for MILP, 46.3 for status + guard, 41.8 for real graphs). 
+
+Rare briefs are harder to draw. On MagicPlan, certified graphs keep the brief in 0.78–0.82 of drawings when at least half of the training plans with the same rooms meet it, but only in 0.41–0.49 when none does, whereas each program’s own hindsight brief is kept equally often in every stratum (Fig. 4b). In a linear probability model, this gap shrinks from −0.33 to −0.09 once we control for the brief’s atoms and the input’s openings and atypicality. The strongest pre-dictor of a loss is the number of openings the brief rests on. 
+
+How geometry loses a requirement. Drawing keeps 61– 64% of a certified graph’s openings, and keeps the openings a met request rests on barely more often than the others. Of the briefs lost with every room drawn, 89–92% lose such an opening (Fig. 5 and Sec. G). HD never sees the brief, so it cannot know which openings the brief needs. 
+
+Screening drawings. Screening four drawings per graph with the brief check raises the share of programs with a passing plan from 0.47–0.50 with one drawing to 0.82–0.85 for certified graphs, against 0.43 for real graphs and 0.46 for plain sampling, no better than certified graphs drawn once. A separate run with sixteen drawings per graph reaches 0.98–0.99. On MagicPlan briefs that no training plan meets, status + guard and NSPSG graphs keep the brief equally of-ten in one drawing ( +0 .004 ), but screening four drawings finds a passing plan more often from status + guard ( +0 .084 
+
+[0.051, 0.114]). 88. Limitations and conclusion 
+
+Limitations. Our generator produces only the room graph. Requirements on room sizes, shapes, windows or the boundary are outside its scope, and the plans are drawn by an existing layout generator that does not see the brief. The status is exact for monotone requirements only, and strongly interacting requirements need joint feasibility checks. When a brief goes against a corpus’s conventions, as the held-out brief does on ResPlan, the learned gain van-ishes and only the certifiers meet it. 
+
+Conclusion. We presented a methodology for generat-ing floorplan room graphs that are valid and meet a user’s brief. At every step, the exact feasibility status of each re-quirement is computed from two extreme completions. A masked generator takes this status as input and learns from real plans by hindsight, and exact certifiers guarantee ev-ery returned graph. The status lets the generator itself fol-low the brief. On rare briefs it lifts success from 0.105 to 0.467, while a more expressive encoder without it stays at 0.112, and it reduces the correction every certifier needs. Status + repair reaches the feasibility ceiling and matches the access MMD of the best certified published pipeline at a sixteenth of its cost. The certified graphs carry through to plans, nearly doubling the briefs kept by a diffusion-based layout generator, although drawing still loses about half of them. The natural next step is to generate topology and ge-ometry jointly, so that floorplans keep their requirements from brief to plan. 
+
+## References 
+
+[1] Mohamed Abouagour and Eleftherios Garyfallidis. ResPlan: A large-scale vector-graph dataset of 17,000 residential floor plans. arXiv preprint arXiv:2508.14006 , 2025. [2] Mohammed Alshiekh, Roderick Bloem, R¨ udiger Ehlers, Bettina K¨ onighofer, Scott Niekum, and Ufuk Topcu. Safe reinforcement learning via shielding. In Proceedings of the AAAI Conference on Artificial Intelligence , 2018. [3] Marcin Andrychowicz, Filip Wolski, Alex Ray, Jonas Schneider, Rachel Fong, Peter Welinder, Bob McGrew, Josh Tobin, Pieter Abbeel, and Wojciech Zaremba. Hindsight ex-perience replay. In Advances in Neural Information Process-ing Systems (NeurIPS) , 2017. [4] Mikołaj Bi´ nkowski, Danica J. Sutherland, Michael Arbel, and Arthur Gretton. Demystifying MMD GANs. In In-ternational Conference on Learning Representations (ICLR) ,2018. [5] Roman Bresson, Konstantinos Divriotis, Johannes F. Lutzeyer, Iakovos Evdaimon, and Michalis Vazirgiannis. GraViti: Graph-level variational autoencoders with relaxed permutation invariance. arXiv preprint arXiv:2605.16668 ,2026. [6] Michael Cardei, Jacob K. Christopher, Bhavya Kailkhura, Tom Hartvigsen, and Ferdinando Fioretto. Constrained dis-crete diffusion. In Advances in Neural Information Process-ing Systems (NeurIPS) , 2025. [7] Huiwen Chang, Han Zhang, Lu Jiang, Ce Liu, and William T. Freeman. MaskGIT: Masked generative image transformer. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 11305–11315, 2022. [8] Xinyun Chen, Chang Liu, and Dawn Song. Execution-guided neural program synthesis. In International Confer-ence on Learning Representations (ICLR) , 2019. [9] Leonardo de Moura and Nikolaj Bjørner. Z3: An efficient SMT solver. In Tools and Algorithms for the Construction and Analysis of Systems (TACAS) , pages 337–340, 2008. [10] Kevin Ellis, Maxwell Nye, Yewen Pu, Felix Sosa, Josh Tenenbaum, and Armando Solar-Lezama. Write, execute, assess: Program synthesis with a REPL. In Advances in Neu-ral Information Processing Systems (NeurIPS) , 2019. [11] Iakovos Evdaimon, Giannis Nikolentzos, Christos Xy-polopoulos, Abdulkader Kammoun, Michail Chatzianasta-sis, Hadi Abdine, and Michalis Vazirgiannis. Neural graph generator: Feature-conditioned graph generation using latent diffusion models. arXiv preprint arXiv:2403.01535 , 2024. [12] Chuqin Geng, Li Zhang, Mark Zhang, Zhaoyue Wang, Haolin Ye, and Xujie Si. Neural proposals, symbolic guar-antees: Neuro-symbolic graph generative modeling. In Ad-vances in Neural Information Processing Systems (NeurIPS) ,2026. [13] Martin Heusel, Hubert Ramsauer, Thomas Unterthiner, Bernhard Nessler, and Sepp Hochreiter. GANs trained by a two time-scale update rule converge to a local Nash equilib-rium. In Advances in Neural Information Processing Systems (NeurIPS) , 2017. [14] Sepidehsadat Hosseini, Mohammad Amin Shabani, Saghar Irandoust, and Yasutaka Furukawa. PuzzleFusion: Unleash-ing the power of diffusion models for spatial puzzle solv-ing. In Advances in Neural Information Processing Systems (NeurIPS) , pages 9574–9597, 2023. [15] Ruizhen Hu, Zeyu Huang, Yuhan Tang, Oliver van Kaick, Hao Zhang, and Hui Huang. Graph2Plan: Learning floor-plan generation from layout graphs. ACM Transactions on Graphics , 39(4), 2020. [16] Sizhe Hu, Wenming Wu, Yuntao Wang, Benzhu Xu, and Liping Zheng. GSDiff: Synthesizing vector floorplans via geometry-enhanced structural graph generation. In Proceed-ings of the AAAI Conference on Artificial Intelligence , pages 17323–17332, 2025. [17] Qi Huangfu and J. A. J. Hall. Parallelizing the dual revised simplex method. Mathematical Programming Computation ,10(1):119–142, 2018. [18] Tomasz Imieli´ nski and Witold Lipski, Jr. Incomplete infor-mation in relational databases. Journal of the ACM , 31(4): 761–791, 1984. [19] Naoto Inoue, Kotaro Kikuchi, Edgar Simo-Serra, Mayu Otani, and Kota Yamaguchi. LayoutDM: Discrete diffu-sion model for controllable layout generation. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 10167–10176, 2023. 
+
+9[20] Zhaoyun Jiang, Jiaqi Guo, Shizhao Sun, Huayu Deng, Zhongkai Wu, Vuksan Mijovic, Zijiang James Yang, Jian-Guang Lou, and Dongmei Zhang. LayoutFormer++: Condi-tional graphic layout generation via constraint serialization and decoding space restriction. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 18403–18412, 2023. [21] Stephen C. Kleene. Introduction to Metamathematics .North-Holland, 1952. [22] Luis Lara, Aristides Milios, ZhiHao Luo, Aditya Sharma, Ge Ya Luo, Christopher Beckham, Florian Golemo, and Christopher Pal. Generative floor plan design with LLMs via reinforcement learning with verifiable rewards. In Find-ings of the Association for Computational Linguistics: ACL 2026 , pages 26612–26627, 2026. [23] Sicong Leng, Yang Zhou, Mohammed Haroon Dupty, Wee Sun Lee, Sam Joyce, and Wei Lu. Tell2Design: Adataset for language-guided floor plan generation. In Pro-ceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 14680–14697, 2023. [24] Alexander K. Lew, Tan Zhi-Xuan, Gabriel Grand, and Vikash K. Mansinghka. Sequential Monte Carlo steering of large language models using probabilistic programs. arXiv preprint arXiv:2306.03081 , 2023. [25] Yujia Li, Oriol Vinyals, Chris Dyer, Razvan Pascanu, and Peter Battaglia. Learning deep generative models of graphs. 
+
+arXiv preprint arXiv:1803.03324 , 2018. [26] Renjie Liao, Yujia Li, Yang Song, Shenlong Wang, William L. Hamilton, David Duvenaud, Raquel Urtasun, and Richard Zemel. Efficient graph generation with graph recur-rent attention networks. In Advances in Neural Information Processing Systems (NeurIPS) , 2019. [27] Leonid Libkin. SQL’s three-valued logic and certain an-swers. ACM Transactions on Database Systems , 41(1):1–28, 2016. [28] Qi Liu, Miltiadis Allamanis, Marc Brockschmidt, and Alexander L. Gaunt. Constrained graph variational autoen-coders for molecule design. In Advances in Neural Informa-tion Processing Systems (NeurIPS) , 2018. [29] Jo˜ ao Loula, Benjamin LeBrun, Li Du, Ben Lipkin, Clemente Pasti, Gabriel Grand, Tianyu Liu, Yahya Emara, Marjorie Freedman, Jason Eisner, Ryan Cotterell, Vikash Mans-inghka, Alexander K. Lew, Tim Vieira, and Timothy J. O’Donnell. Syntactic and semantic control of large language models via sequential Monte Carlo. In International Confer-ence on Learning Representations (ICLR) , 2025. [30] Zhi Hao Luo, Luis Lara, Ge Ya Luo, Florian Golemo, Christopher Beckham, and Christopher Pal. DStruct2Design: Data and benchmarks for data struc-ture driven generative floor plan design. arXiv preprint arXiv:2407.15723 , 2024. [31] Manuel Madeira, Cl´ ement Vignac, Dorina Thanou, and Pas-cal Frossard. Generative modelling of structurally con-strained graphs. In Advances in Neural Information Process-ing Systems (NeurIPS) , pages 137218–137262, 2024. [32] Haggai Maron, Heli Ben-Hamu, Hadar Serviansky, and Yaron Lipman. Provably powerful graph networks. In Ad-vances in Neural Information Processing Systems (NeurIPS) ,2019. [33] Tao Meng, Sidi Lu, Nanyun Peng, and Kai-Wei Chang. Controllable text generation with neurally-decomposed or-acle. In Advances in Neural Information Processing Systems (NeurIPS) , pages 28125–28139, 2022. [34] Paul Merrell, Eric Schkufza, and Vladlen Koltun. Computer-generated residential building layouts. ACM Transactions on Graphics , 29(6), 2010. [35] Amr Mohamed, Yang Zhang, Michalis Vazirgiannis, and Guokan Shang. Fast-decoding diffusion language models via progress-aware confidence schedules. In Findings of the As-sociation for Computational Linguistics: ACL 2026 , pages 35793–35807, 2026. [36] Nelson Nauata, Sepidehsadat Hosseini, Kai-Hung Chang, Hang Chu, Chin-Yi Cheng, and Yasutaka Furukawa. House-GAN++: Generative adversarial layout refinement network towards intelligent computational agent for professional ar-chitects. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 13627–13636, 2021. [37] Giannis Nikolentzos, Dimitrios Kelesis, and Michalis Vazir-giannis. On the theoretical expressive power of graph trans-formers for solving graph problems. Neural Networks , 194: 108112, 2026. [38] Kanghee Park, Jiayu Wang, Taylor Berg-Kirkpatrick, Nadia Polikarpova, and Loris D’Antoni. Grammar-aligned decod-ing. In Advances in Neural Information Processing Systems (NeurIPS) , pages 24547–24568, 2024. [39] Gabriel Poesia, Oleksandr Polozov, Vu Le, Ashish Tiwari, Gustavo Soares, Christopher Meek, and Sumit Gulwani. Synchromesh: Reliable code generation from pre-trained language models. In International Conference on Learning Representations (ICLR) , 2022. [40] Sizhong Qin, Chengyu He, Qiaoyun Chen, Sen Yang, Wen-jie Liao, Yi Gu, and Xinzheng Lu. ChatHouseDiffusion: Prompt-guided generation and editing of floor plans. arXiv preprint arXiv:2410.11908 , 2024. [41] Mohammad Amin Shabani, Sepidehsadat Hosseini, and Ya-sutaka Furukawa. HouseDiffusion: Vector floorplan genera-tion via a diffusion model with discrete and continuous de-noising. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 5466–5475, 2023. [42] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. [43] Kartik Sharma, Srijan Kumar, and Rakshit Trivedi. Dif-fuse, sample, project: Plug-and-play controllable graph gen-eration. In International Conference on Machine Learning (ICML) , pages 44545–44564, 2024. [44] Nino Shervashidze, Pascal Schweitzer, Erik Jan van Leeuwen, Kurt Mehlhorn, and Karsten M. Borgwardt. Weisfeiler-Lehman graph kernels. Journal of Machine Learning Research , 12:2539–2561, 2011. [45] Jiahui Sun, Liping Zheng, Gaofeng Zhang, and Wenming Wu. BubbleFormer: Bubble diagram generation via dual 
+
+10 transformer models. Computer Graphics Forum , 42(7): e14984, 2023. [46] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-reit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Advances in Neural Information Processing Systems (NeurIPS) , 2017. [47] Clement Vignac, Igor Krawczuk, Antoine Siraudin, Bohan Wang, Volkan Cevher, and Pascal Frossard. DiGress: Dis-crete denoising diffusion for graph generation. In Inter-national Conference on Learning Representations (ICLR) ,2023. [48] Yufei Wang, Ian Wood, Stephen Wan, Mark Dras, and Mark Johnson. Mention flags (MF): Constraining transformer-based text generators. In Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th International Joint Conference on Natural Lan-guage Processing (Volume 1: Long Papers) , pages 103–113, 2021. [49] Wenming Wu, Xiao-Ming Fu, Rui Tang, Yuhan Wang, Yu-Hao Qi, and Ligang Liu. Data-driven interior plan generation for residential buildings. ACM Transactions on Graphics , 38 (6), 2019. [50] Tian Xia, Alex Ledbetter, Alexandru Bobe, Jeroen Hofland, Berend Krouwels, Tong Wang, Luciano Cavalcante Siebert, Paul Chan, and Jian Yang. Interactive AI for generative hous-ing design based on graph neural networks and deep gener-ative models. In Proceedings of the 2024 European Confer-ence on Computing in Construction (EC3) , pages 469–477. European Council on Computing in Construction, 2024. [51] Keyulu Xu, Weihua Hu, Jure Leskovec, and Stefanie Jegelka. How powerful are graph neural networks? In International Conference on Learning Representations (ICLR) , 2019. [52] Kevin Yang and Dan Klein. FUDGE: Controlled text gener-ation with future discriminators. In Proceedings of the 2021 Conference of the North American Chapter of the Associa-tion for Computational Linguistics: Human Language Tech-nologies (NAACL-HLT) , pages 3511–3535, 2021. [53] Jiaxuan You, Rex Ying, Xiang Ren, William L. Hamilton, and Jure Leskovec. GraphRNN: Generating realistic graphs with deep auto-regressive models. In International Confer-ence on Machine Learning (ICML) , pages 5708–5717, 2018. [54] Bohang Zhang, Shengjie Luo, Liwei Wang, and Di He. Re-thinking the expressive power of GNNs via graph biconnec-tivity. In International Conference on Learning Representa-tions (ICLR) , 2023. [55] Honghua Zhang, Meihua Dang, Nanyun Peng, and Guy Van den Broeck. Tractable control for autoregressive lan-guage generation. In International Conference on Machine Learning (ICML) , pages 40932–40945, 2023. [56] Honghua Zhang, Po-Nien Kung, Masahiro Yoshida, Guy Van den Broeck, and Nanyun Peng. Adaptable logical con-trol for large language models. In Advances in Neural Information Processing Systems (NeurIPS) , pages 115563– 115587, 2024. [57] Hang Zhang, Anton Savov, and Benjamin Dillenburger. MaskPLAN: Masked generative layout planning from par-tial input. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 8964–8973, 2024. [58] Tianjun Zhang, Fangchen Liu, Justin Wong, Pieter Abbeel, and Joseph E. Gonzalez. The wisdom of hindsight makes language models better instruction followers. In Inter-national Conference on Machine Learning (ICML) , pages 41414–41428, 2023. [59] Xuesong Zhang, Haifeng Sun, Qi Qi, Shengkuan Li, Yuhao Li, Tianyi Kou, Zirui Zhuang, Bo He, Jianxin Liao, and Jingyu Wang. Hard-constrained graph generation with discrete-projection diffusion. In International Conference on Machine Learning (ICML) , 2026. [60] Stephen Zhao, Rob Brekelmans, Alireza Makhzani, and Roger Grosse. Probabilistic inference in language models via twisted sequential Monte Carlo. In International Con-ference on Machine Learning (ICML) , pages 60704–60748, 2024. 
+
+11 This appendix expands what the main paper states briefly. It covers how the corpus was built (Sec. A), how valid-ity and user briefs are modelled and given to the generator (Sec. B), why the status is exact and why the encoder needs it (Sec. C), and how the certifiers and published baselines are run (Sec. D). It then reports every graph metric with the ablations (Sec. E), room graphs for random programs (Sec. F) and the downstream floorplans (Sec. G). 
+
+## A. The homogenized corpus 
+
+Why ResPlan and MagicPlan. RPLAN [49] is the train-ing corpus of most learned floorplan generators [15, 36, 41], but its creators no longer grant access to it, so we could not use it. We instead built our corpus from two public vec-tor releases that record what our task needs, room polygons with room labels and door records: ResPlan [1] and the MagicPlan corpus released with PuzzleFusion [14]. Their design conventions differ. ResPlan has no corridor class, and its plans use the living room as the hub of circulation, while MagicPlan plans route through halls and corridors. This is why the support of a brief differs so much between the two (Sec. 4). Their room labels, units and door records also differ, so neither can be used as is, and we cleaned and homogenized both into one schema. 
+
+Rooms. Room polygons are validated (holes kept; con-tainment and material overlap excluded), canonicalized and normalized by the room-union bounding box. No geome-try is repaired, snapped or invented: a plan whose geometry fails a check is excluded with its reason (Tab. 4). Every room maps to one of 11 classes (Tab. 3). A plan with a room that maps to no class, or with a garden, parking or pool layer (ResPlan), is excluded as a whole. No room is therefore dropped silently, and every graph keeps its com-plete program. 
+
+Wall adjacency. For every unordered room pair {a, b } we compute the supported interface 
+
+Iab = [ 
+
+> e⊂∂R a, e ′⊂∂R b
+> ∠(e,e ′)≤5◦,facing
+
+n
+
+x ∈ proj( e, e ′) : d(x) ≤ gs
+
+o
+
+\ [
+
+> c̸=a,b
+
+occ c,
+
+(7) It collects the stretches where a boundary segment of room a faces one of room b, within 5◦ of parallel and at most 
+
+gs apart along the whole stretch, minus any part covered by a third room c. The pair is adjacent iff some straight piece of 
+
+Iab is at least ℓs long. ResPlan uses its per-plan wall depth for gs and ℓs = 2 gs; MagicPlan uses gs = 0 .5 and ℓs = 0 .3
+
+source units. Corner contact never suffices. Every one of                            
+
+> Table 3. Room classes and the native labels mapped to them ( ∗anarrower label rolled up into the class). ResPlan has seven native room labels, MagicPlan nineteen. Class ResPlan MagicPlan living living Living Room, Den ∗
+> bedroom bedroom Bedroom, Master Bedroom ∗
+> kitchen kitchen Kitchen dining –Dining Room bathroom bathroom Bathroom, Master Bathroom ∗,Toilet ∗, Wc ∗, Restrooms ∗
+> circulation –Hall, Corridor study –Study, Private Office ∗
+> storage storage Storage, Closet ∗
+> utility –Laundry Room balcony balcony Balcony stair stair –
+
+the  n
+
+> 2
+
+ pairs thus gets a definite adjacent or not-adjacent la-bel. The larger MagicPlan gap absorbs its thick or loosely scanned walls: with gs = 0 .15 , 18.0% of MagicPlan plans would have a disconnected adjacency graph, against 1.7% with 0.5. 
+
+Openings and unlabeled pairs. Door and passage records are matched to supported interfaces. A ResPlan connector polygon must lie on exactly one supported pair; ResPlan passages are long interface spans without a wall. A MagicPlan opening is recorded only by the room that owns it, without the second room, so a door counts only when the room on the other side records a matching opening on the same interface. Windows never give access. A pair with no recorded opening has no door or passage. When a nearby record could not be matched, however, the door and passage labels of the affected pairs are left unlabeled rather than set to absent. Under this policy, training access pairs are super-vised on 191,823 of 200,018 ResPlan pairs (8,195 masked) and 486,384 of 827,707 MagicPlan pairs (341,323 masked); adjacency is never masked. Unlabeled pairs are left out of the door and passage terms of the training loss. The eval-uation cohort keeps only programs with no unlabeled pair whose room list matches at least one complete training plan (Sec. 3). 
+
+Deduplication and splits. Exact duplicates of geometry and labels under the eight rotations and reflections are re-moved. The remaining variants of one geometry (for exam-ple, the same rooms with different doors) form one family. Families are assigned to splits as a unit by hash, so no ge-ometry appears in two splits (Tab. 4). 12 Table 4. Corpus statistics and the largest exclusion reasons. Float32 rows: geometry that changes when stored in 32-bit floats. Quantity Count Source records scanned (ResPlan / MagicPlan) 17,000 / 77,756 Retained plans (ResPlan / MagicPlan) 9,365 / 64,216 Rooms / room pairs 446,829 / 1,280,524 Train / val / test plans 58,966 / 7,414 / 7,201 Evaluation cohort (ResPlan / MagicPlan) 822 / 1,166       
+
+> Largest exclusions
+> Material room overlap 12,802 Float32 vertex collapse / adjacency change 2,888 / 1,871 Exact duplicate targets 1,313 Room contained in another room 709 Augmented copies without lineage (ResPlan) 683 Garden, parking or pool present (ResPlan) 626
+
+Table 5. Validity requirements , the design rule each encodes, and the predicate. Access within walls is built into the outcomes Σ.Requirement Design rule Holds when Connected every room can be entered the access graph is connected Shared tran-sit moving between shared rooms crosses no private room 
+
+κ(u, v ) = 0 for all shared rooms u̸ = v
+
+Private depth a private room opens onto ashared room, or onto a private room that does (en-suite, closet) every private room p has 
+
+min s / ∈V p κ(s, p ) ≤ 1
+
+Exterior pla-nar rooms tile the plane; bedrooms and living rooms have an outside wall walls plus an exterior node joined to every bedroom and living room form a planar graph 
+
+## B. Validity, briefs and how they enter the model 
+
+Validity. The four validity requirements of Sec. 4 turn basic rules of residential design into exact predicates on the room graph (Tab. 5). Private rooms Vp are those of the classes bathroom, bedroom, storage, balcony; all other rooms are shared. κ(u, v ) is the smallest number of pri-vate rooms one must pass through to go from u to v through openings (a shortest path in the access graph that counts pri-vate rooms). Shared transit is vacuous with fewer than two shared rooms, and private depth with no shared or no private room. The real test graphs of the 1,988 evaluation programs pass all four in 0.96 of programs (Tab. 10). 
+
+Table 6. Atom kinds of the constraint language. Each also carries a relation and a polarity. Kind Predicate pair rooms a, b have the relation type count some pair of rooms of types (T1, T 2) has the relation degree room a has a door (or access) count in 
+
+[lo, hi ]
+
+type degree every room of type T has a count in [lo, hi ]
+
+reach avoiding b reachable from a by access without enter-ing type F
+
+distance access hop distance from a to b at most k
+
+walk-through-free no room of type T separates two non-annex rooms 
+
+The constraint language. A brief is a conjunction of atoms. Each atom is one of seven kinds (Tab. 6), with a relation (wall, door, passage, access), a polarity and, where needed, bounds. Rooms have no names in the data, so an atom names a room by a handle , its class and index in the program ( living 1 ). Type atoms apply to every room of a class. In a walk-through-free atom, annexes (bathroom, storage, balcony) may be reached through another room without counting as a walk-through. Table 7 lists the re-quests of the evaluation brief and of the held-out brief. A request is dropped when the program lacks its room types. 
+
+From a brief to the model’s input. Figure 6 follows one real brief through the pipeline. Each atom is stored as ten integers (kind, relation, polarity, rooms a and b, types, avoided type and bounds, −1 when unused). The model en-codes it as a feature vector (one-hot kind and relation, polar-ity, scaled bounds, one-hot named classes) together with its scope, the rooms it names and the room pairs it constrains. An adapter maps each atom to an embedding ek and adds it to three places: the rooms the atom names, the pairs it constrains, and, pooled over all atoms, every room. Scopes follow the room slots, so relabeling the rooms permutes the encoding and the model stays permutation equivariant. The status model also receives the oracle’s output. Each atom’s vector gets its MET and DEAD flags, and four extra tokens carry the flags of the validity requirements. Each undecided pair’s state embedding (one of 27 codes, since its wall, door and passage are each masked, absent or present) receives a learned linear map of its five allowed bits. These bits are the cheaper over-approximation ˆAe(s) ⊇ A e(s)
+
+of Eq. (3): every outcome they exclude is truly dead. In Fig. 6, half of the pairs are decided as in the real plan, and the bits equal Ae(s). The en-suite request B2 is still OPEN ,but the bedroom–bathroom pair is the last pair that can meet it, so only its door outcomes remain allowed. This is the pair-level information that the encoder cannot infer alone 13 Table 7. Evaluation brief (B) and held-out brief (H). Direction:                                        
+
+> ↑monotone up, ↓monotone down, ↕an interval (floor ∧cap). The held-out brief was fixed before any evaluation. Of its six requests, three use an atom kind or relation that the evaluation brief does not (H1–H3), and three apply a known kind to other rooms or in the opposite direction (H4–H6). Request Atom kind Dir. B1 no bedroom door to the kitchen type count, door ↓
+> B2 an en-suite bedroom–bathroom door type count, door ↑
+> B3 no walk-through bedroom walk-through-free ↑
+> B4 living room has ≥3openings degree, access ↑
+> B5 kitchen reachable from the living room without passing a bedroom reach avoiding ↑
+> B6 no bathroom opening into the kitchen type count, access ↓
+> H1 every bedroom has exactly one door type degree, door ↕
+> H2 kitchen shares a wall with the liv-ing room type count, wall ↑
+> H3 bathroom 1 at most two openings from bedroom 1 distance ↑
+> H4 no bathroom opens onto the liv-ing room type count, access ↓
+> H5 living room 1 has at most three openings degree, access ↓
+> H6 bedroom 1 reachable from liv-ing room 1 without passing the kitchen reach avoiding ↑
+
+(Sec. C). 
+
+Hindsight briefs. Training briefs are mined from each training plan in two stages. First, the number of atoms (0 to 8) and every atom template (kind, relation, rooms, types, thresholds) are drawn from the program alone, with handles bound to uniformly random rooms. Then the plan is read once per template, and each atom takes the polar-ity (or, for an exact degree, the count) that the plan has, so the plan always meets its own brief. Door, passage and access atoms need complete opening labels, so plans with unlabeled pairs get wall atoms only. Each training plan gets 8 mined briefs. Because templates never look at the graph, brief S is mined from plan G with probability 
+
+r(S | G ) = f (S | P ) 1[G | = S], where f is the template distribution. For a fixed S, the training plans paired with it therefore follow p(G | P ) 1[G | = S] up to normaliza-tion. A model fit to these pairs by likelihood thus learns 
+
+p(G | P , G | = S), the target of Sec. 4, without any reward. Choosing a room because the plan has some property (say, the bedroom with the en-suite) would break this, which is why handles are bound before the plan is read. 
+
+Support. A program’s support is estimated from at most 80 of its matching complete training plans (a seeded sam-ple), with their rooms aligned to the program’s by type or-der. The strata of Sec. 4 then group programs by the share of these plans that meet the brief. 
+
+## C. The status: exactness and why it must be an input 
+
+Every requirement is monotone or reduces to it. Ta-ble 8 gives the direction of each validity requirement and atom kind. A count atom splits into a floor (up) and a cap (down), and its negation is the disjunction of the negated halves. Walk-through-free is up once the access graph is connected, so it is declared DEAD only in that case. Negated walk-through atoms are not monotone and are not guarded; they occur in mined briefs only (3.1% of mined atoms), never in the evaluation briefs. We checked every direction by brute force. We enumerated all completions of 160 ran-dom partial graphs (5–6 rooms, 3–6 undecided pairs) for the validity requirements and 23 atom variants: all 8,640 exists/for-all comparisons and all 56,376 single-pair veto comparisons agree with Lemma 1. For a conjunction the status is sound but not complete: two requirements can each be met by some completion but not by the same one. Re-stricting the open completion by the bans already in force reduced such misses from 13% to 2% of the infeasible out-comes in that test, with no wrong veto. On the real test briefs, the infeasibility flag on the empty graph and exact Z3 reach the same verdict on every plan that Z3 resolves within 30 s, and both flag the same 97 plans as infeasible. 
+
+The status is invisible to the encoder. Proposition 2 (Status is invisible to the encoders) . Let a generator embed each room from its own features and the multiset of (neighbor features, pair state) over the other rooms, process rooms by any permutation-equivariant set function, and score a pair from its two room embeddings and its own state (our Transformer backbone, with pair states entering through one message round and the pair head, is of this form). Take ten rooms of one class. Let 
+
+B be the cubic graph made of two copies of K4 with one edge subdivided, joined by an edge between the two subdi-vision vertices (one bridge), and P the Petersen graph. Let 
+
+sB (sP ) leave the 15 pairs of B (P ) undecided and decide all other pairs absent. Then the generator assigns identi-cal distributions to all 15 undecided pairs in both sB and 
+
+sP , yet for “access graph connected” the bridge is the only critical pair of sB and sP has none. Proof. In both partial graphs every room has three unde-cided and six absent incident pairs, so all room embeddings coincide and so do all pair scores. A 1-WL hash [44] con-14 (a) The brief of the first program of Fig. 3 as JSON, as built for evaluation:                                                                                
+
+> {"rooms": [{"slot": 0, "type": "bathroom"}, {"slot": 1, "type": "bedroom"}, {"slot": 2, "type": "circulation"}, {"slot": 3, "type": "kitchen", "handle": "kitchen_1"}, {"slot": 4, "type": "living", "handle": "living_1"}], "constraints": [{"request": "B1", "kind": "type_count", "relation": "door", "types": ["bedroom", "kitchen"], "value": false}, {"request": "B2", "kind": "type_count", "relation": "door", "types": ["bedroom", "bathroom"], "value": true}, {"request": "B3", "kind": "walkthrough_free", "type": "bedroom", "value": true}, {"request": "B4", "kind": "degree", "relation": "access", "room": "living_1", "min": 3, "max": null, "value": true}, {"request": "B5", "kind": "reach_avoiding", "a": "living_1", "b": "kitchen_1", "avoid": "bedroom", "value": true}, {"request": "B6", "kind": "type_count", "relation": "access", "types": ["bathroom", "kitchen"], "value": false}]}
+
+(b) Encoded atoms and their status on the empty graph s0 and a partial graph s:Requirement Encoded atom s0 s
+
+connected – OPEN OPEN 
+
+shared transit – OPEN MET 
+
+private depth – OPEN OPEN 
+
+exterior planar – OPEN MET 
+
+B1 (1, 1, 0, -1, -1, 1, 2, -1, -1, -1) OPEN MET 
+
+B2 (1, 1, 1, -1, -1, 1, 4, -1, -1, -1) OPEN OPEN 
+
+B3 (6, 3, 1, -1, -1, 1, -1, -1, -1, -1) OPEN OPEN 
+
+B4 (2, 3, 1, 4, -1, -1, -1, -1, 3, -1) OPEN OPEN 
+
+B5 (4, 3, 1, 4, 3, -1, -1, 1, -1, -1) OPEN MET 
+
+B6 (1, 3, 0, -1, -1, 4, 2, -1, -1, -1) OPEN MET 
+
+(c) The pairs of s and the outcomes that keep every require-ment alive: Pair In s Allowed outcomes Ae(s)
+
+Ba–C wall+door –Ba–K wall –B–K none –C–K wall+door –C–L wall+door –B–C undecided all five Ba–L undecided all five B–L undecided all five K–L undecided all five Ba–B undecided wall+door, wall+door+passage 
+
+Figure 6. A real brief, its encoding and its status (MagicPlan program with a bathroom Ba, a bedroom B, a circulation room C, a kitchen K and a living room L). Encoded fields: kind, relation, polarity, rooms a, b, types T1, T2, avoided type, lo , hi . The partial graph s decides a seeded random half of the pairs as in the real plan, which misses B2 and B4. Computed with our oracle; here the model’s allowed bits equal Ae(s).Table 8. Coverage of the validity requirements and the seven atom kinds. Open completion: every undecided pair at its largest consistent outcome ( s+); closed : every undecided pair NONE (s−). Requirement Direction DEAD when Vetoed move Access connectivity; shared transit; pri-vate depth up open completion fails closing a pair the open completion needs Exterior planarity down placed walls already non-planar a wall that breaks planarity Access within adjacency structural – built into the outcomes Pair, type count, degree floor, reach, dis-tance (must hold) up open completion fails closing the last candidate or route Their negations; caps; bans down closed completion fails opening past a cap or into a ban Interval or exact count floor ∧ cap either half dead both rules Walk-through-free up, given con-nected connected ∧ it fails on the open completion closing a pair that leaves a pass-through room Negated walk-through none – not guarded 
+
+firms that B and P are indistinguishable, while B has ex-actly one bridge and P none; detecting bridges is beyond 1-WL-bounded message passing [54]. With the status input, the bridge of sB is the one pair whose 
+
+NONE outcome is not allowed, so the two partial graphs re-ceive different inputs. 
+
+## D. Certifiers, baselines and implementation 
+
+Certifiers. Exact repair (Eq. (6)) is a Z3 optimization with one Boolean per pair and outcome (exactly one true per pair), a soft clause per pair to keep its drawn outcome (so the optimum minimizes changed pairs) and every re-quirement as hard clauses, as in NSPSG [59]. Connectiv-ity, planarity and path atoms are added lazily: the solver’s 15 graph is checked, and a cut is added for each violation (a Kuratowski subgraph for planarity). Generate-and-filter 
+
+draws until a draw is certified, at most 64 draws. MILP 8-best returns the eight most likely graphs that meet every re-quirement, scored by the backbone’s outcome probabilities with nothing decided (HiGHS [17], lazy cuts). Sequential Monte Carlo resamples the guarded particles of a program by their importance weights after every step (systematic re-sampling). Retrieve-and-filter returns training graphs with the same room program that meet the brief, searching up to 200 of them and up to 24 type-preserving room assign-ments. 
+
+Published generators. Every published model is run from its official repository at a pinned commit, trained on our training split with three seeds, and changed only where our task requires it. Each one receives the room program as fixed node types and outputs one of our five outcomes per pair. Each is conditioned on the brief through its own input interface, using the same atom encoding as our model, and trained on hindsight briefs like our backbone. • GraphRNN [53] (commit 3444b8a, MIT): no file modi-fied; BFS ordering; the edge-level output is a 5-way cat-egorical over our outcomes, and node types and the spec enter each graph-level step. • DGMG [25]: the DeepGMG model functions of the GraphRNN repository, used unchanged. Rooms are added with their own type (no add-node decision); a cho-sen edge receives one of the four non-NONE outcomes from a linear head. 6 epochs instead of the published schedule (CPU time), so a lower bound. • Xia et al . [50] (no license; private comparison only): their housing DGMG with a DGL-free stand-in for message passing, no wall elements, 10 of 100 epochs. The brief enters their conditioning vector; positive pair atoms be-come their requested connections. Edge classes are the argmax of their feature head. • DiGress [47] (commit bdfa10c, MIT) and Con-Struct [31] (commit 72f329d, MIT): no edits to their code; all T =500 reverse steps. Their edge classes are our five outcomes, with NONE as the no-edge class; node types are fixed inputs and are not noised. The brief enters as atom counts and summed atom features in the global feature, per-room role counts and per-pair scope counts. ConStruct’s own projection rejects every new edge that breaks a requirement that edge deletion preserves, namely exterior planarity and the down parts of the brief (bans, caps). It cannot express up requirements such as connec-tivity. • NSPSG [59] (commit 73367b7, Apache-2.0): its proce-dure on our ConStruct models, SMT minimum-edit pro-jection over the last 25 of 500 steps with our requirements in Z3 (3 s per projection); its learned projector, trained per                     
+
+> Table 9. Settings of our models. The plain and status models share them; the GRPO row applies only to the GRPO + guard baseline. Item Setting Encoder Transformer over rooms, width 128, depth 2, 4 heads, FF 256, dropout 0.1, no positional encoding Training batch 256, AdamW, lr 3×10 −4, wd
+> 10 −4,≤50 epochs, patience 8, clip 1.0; 3 seeds Briefs 8 hindsight briefs per training plan, 0–8 atoms Sampling T=16 steps, random order, temperature 1, 8 draws per program GRPO 64 programs ×group 8, β= 0 .005 ,3,000 steps, lr 10 −4
+
+constraint to imitate the solver, is not used. For GraphRNN, DGMG and Xia et al . the plug-in guard restricts each decision’s distribution to outcomes that leave no requirement dead, in the generator’s own decision order, with the same weights as our guard. BubbleFormer [45], which generates its own rooms from a given boundary, did not learn our room programs (validation room-count error 3.3–3.5 rooms, success 0.000) and is left out as a failed transfer. 
+
+Implementation. Table 9 lists the settings, fixed before evaluation; the status model uses the backbone’s recipe un-changed. All runs used RTX PRO 6000 GPUs and CPU nodes on one cluster. Every result records its configuration, seeds, data and code fingerprints and checkpoint. Code will be made publicly available. 
+
+## E. All graph metrics and the ablations 
+
+Protocol. Success is per draw: returned (not abstained, brief not flagged infeasible), valid and every atom met. In-tervals resample programs with all their draws (plan boot-strap), so differences between methods on the same pro-grams are paired. Bias is the difference in mean access edges per graph, on hard briefs, between a certifier’s re-turned graphs and exact samples of the same model’s condi-tional, which are the model’s own successful draws without a certifier. Effective sample size is (P 
+
+> i
+
+wi)2/ P 
+
+> i
+
+w2 
+
+> i
+
+over a program’s guarded draws, relative to their number. Real-ism is MMD 2 with a Gaussian kernel ( σ = 1 ) on the total variation between per-graph histograms of access degree, wall clustering and the normalized-Laplacian spectrum of the wall graph. It compares the returned graphs with the real test graphs of the same plans, at most 1,500 graphs per side. We report it only where the brief has at least 5% sup-port, since rarer briefs ask for structure the real plan lacks. 16 Cost is single-core CPU seconds per graph on the same 24 programs. 
+
+Every metric in one table. Table 10 adds to Tabs. 1 and 2 the metrics used for graph generators and link predic-tors. Per pair, F1 compares each graph with the program’s real plan per relation, after the best relabeling of identical rooms. Per graph, distinct counts different graphs (up to re-labeling) among a program’s 8 draws, novel is the share of graphs absent from the complete training plans, and modal 
+
+the share equal to the program’s most common training graph. AP scores a model’s pair probabilities with nothing decided against the real test pairs. Three points stand out. (i) Apart from the two baselines with reduced training bud-gets, generators without a certifier are valid in 0.79–0.93 of draws, close to the 0.96 of real graphs. What they miss is the brief, mostly the en-suite door (Tab. 11): generators with-out a certifier meet B2 in 0.29–0.84 of draws and the status model in 0.85. (ii) The status input does not buy success with diversity or memorization. The status model draws as many distinct graphs as the backbone (7.2 against 7.1 of 8), repeats the program’s most common training graph less of-ten (0.05 against 0.08; real test graphs 0.17), and its pair probabilities predict real edges as well (AP 0.748 against 0.746). Narrowing appears only for GRPO + guard and MILP 8-best (5.3 and 3.8 distinct graphs). (iii) F1 mea-sures closeness to one real layout, and that layout meets the brief in only half of the programs, so a method that meets the brief must often depart from it. Access F1 stays within 0.73–0.85 for every method. Passage F1 is lowest for repair-based pipelines (NSPSG 0.46, plain + repair 0.54, DiGress + repair 0.64) and higher for status + repair (0.72), whose draws need fewer edits. 
+
+Which part of the status input? The status input has two parts: the MET and DEAD flags of the requirements, and the allowed outcomes of each undecided pair. We retrained the status model with one part hidden, in training and at infer-ence, with the backbone’s recipe and seeds. Flags only sets every allowed bit to zero. Allowed only sets the flags to zero but keeps the requirement tokens, so the model still sees which requirements are in force. No requirement is DEAD 
+
+in training (Lemma 2), so the model learns from the MET 
+
+flags only. A dead requirement also shows in the allowed bits, since it leaves no outcome allowed. Retraining the full status model with the same code reproduced its checkpoints bit for bit, so the four models of Tab. 12 come from one code state. The allowed outcomes carry most of the gain: on hard briefs sampling succeeds in 0.409 of draws with-out the flags and in 0.125 without the allowed outcomes, against 0.467 with both and 0.105 for the plain model. The flags add little alone ( +0 .020 [0.015, 0.025] over plain) but 
+
++0 .058 [0.051, 0.064] on top of the allowed outcomes, pos-itive in every seed. Under repair, edits fall from 0.70 per graph (plain) to 0.63, 0.44 and 0.38. 
+
+Where the status helps. Table 13 breaks success down by support. Without a certifier the status input helps most where few training plans meet the brief, and under filtering where none does. 
+
+An expressive-encoder control. Proposition 2 does not cover encoders that update pair states, so we test one. We add four PPGN blocks [32] to the backbone. After the room Transformer, they update a tensor of room pairs by multi-plying pair matrices over a third room (the mechanism of 2-FWL), and their output replaces the pair-state embedding in the pair head (1.04M parameters against 0.51M). Unlike the Transformer’s, its pair scores can separate the bridge of 
+
+sB from the other undecided pairs. Trained with the back-bone’s recipe, it fits real plans slightly better (validation AP 0.744 against 0.738) but does not meet hard briefs more of-ten (0.112 against 0.105), while the status input lifts it to 0.503 and acts under every certifier as it does on the Trans-former (Tab. 14). 
+
+The held-out brief. The held-out brief (Tab. 7) is eval-uated with the same checkpoints, certifiers and seeds (Tab. 15). On MagicPlan the status input again lifts sam-pling where the brief is rare (no support: 0.081 to 0.205; un-der 5%: 0.127 to 0.357). Generate-and-filter certifies within 64 draws 0.37 to 0.72 of draws where no training plan meets the brief (Sec. 6.2), and 0.41 to 0.74 on all MagicPlan pro-grams with support below 5% (Tab. 15 pools both corpora). No ResPlan program has a training plan that meets this brief, because ResPlan’s living rooms are hubs, which goes against H4 and H5. On ResPlan, sampling stays near zero with either model, and only the certifiers meet the brief: ex-act repair certifies 93% of draws, while the guard abstains on 41–44%, because these requests combine into dead ends that per-requirement status does not reveal (Sec. 8). 
+
+## F. Generated room graphs 
+
+Examples of the main paper. Figures 3 and 5 show three programs selected from the hard cell (MagicPlan, support below 5%, feasible brief, 5–10 rooms; 367 programs). Can-didates needed a clean real plan (at least 95% axis-aligned walls, no room thinner than 11% of the plan or under 2% of its area, aspect 0.55–1.8, at most 10 corners per room, rooms filling at least 75% of the bounding box) and out-comes in line with the reported rates. These examples there-fore favor our method by construction. 
+
+Random programs. Figure 7 instead shows programs drawn by a fixed seed without looking at any generated 17 Table 10. Every graph metric (brief suite, three seeds). Valid, brief and success are per draw over all 1,988 programs, real test graphs included, with abstentions as failures. The other columns use the returned graphs of programs on which every compared method returns one (1,891; filters 1,883; Xia et al . 1,692). F1 is permutation-optimal against the program’s real plan; Acc. edges is the mean number of access pairs. AP: the model’s pair probabilities with nothing decided and each test plan’s own hindsight brief, all 7,201 test plans, mean over corpus and relation; it is a property of the trained model, so it is given once per model. †Reduced training budget. Per draw, all programs Diversity and memorization Per pair: F1 to the real plan, edges Link pred. Method Valid Brief Success Distinct Novel Modal Wall Door Passage Access Acc. edges AP Real test graphs 0.96 0.47 0.456 – 0.39 0.17 1 1 1 1 5.2 –
+
+Without a certifier 
+
+GraphRNN 0.90 0.42 0.371 6.6 0.52 0.15 0.79 0.83 0.84 0.85 5.2 –DGMG † 0.51 0.19 0.125 7.3 0.79 0.06 0.75 0.72 0.73 0.73 5.1 –Xia et al . † 0.64 0.28 0.192 7.3 0.74 0.07 0.72 0.75 0.77 0.77 5.0 –DiGress 0.92 0.73 0.675 6.9 0.58 0.07 0.78 0.76 0.84 0.79 5.2 –ConStruct 0.93 0.56 0.512 6.6 0.51 0.14 0.79 0.82 0.83 0.84 5.2 –Plain (ours, backbone) 0.79 0.51 0.422 7.1 0.68 0.08 0.77 0.79 0.81 0.80 5.2 0.746 
+
+Status (ours) 0.83 0.76 0.675 7.2 0.73 0.05 0.77 0.75 0.82 0.77 5.3 0.748 
+
+With an exact certifier 
+
+GraphRNN + guard 0.94 0.94 0.938 6.6 0.74 0.04 0.78 0.77 0.79 0.80 5.7 –DiGress + repair 1.00 0.95 0.951 6.9 0.66 0.04 0.78 0.75 0.64 0.79 5.6 –NSPSG 1.00 0.95 0.951 6.9 0.80 0.04 0.79 0.78 0.46 0.81 5.8 –MILP 8-best 0.94 0.94 0.944 3.8 0.86 0.01 0.79 0.76 0.82 0.79 6.1 –Retrieve-and-filter 0.81 0.81 0.808 – – – – – – – – –GRPO + guard 0.95 0.95 0.949 5.3 0.75 0.09 0.81 0.79 0.87 0.82 6.0 0.718 Plain + filter 0.92 0.92 0.921 7.0 0.74 0.03 0.76 0.72 0.82 0.76 5.4 –Plain + repair 1.00 0.95 0.950 7.1 0.85 0.03 0.78 0.75 0.54 0.79 5.7 –Plain + guard 0.92 0.92 0.925 6.9 0.79 0.03 0.77 0.74 0.82 0.78 5.6 –
+
+Status + filter 0.95 0.95 0.948 7.0 0.75 0.03 0.77 0.74 0.83 0.77 5.5 –
+
+Status + repair 0.99 0.95 0.950 7.2 0.78 0.03 0.77 0.74 0.72 0.77 5.6 –
+
+Status + guard 0.92 0.92 0.921 6.8 0.76 0.03 0.77 0.74 0.83 0.77 5.5 –Table 11. Requests met without a certifier (share of draws meeting each request where it applies, both corpora, three seeds; real test graphs on the same programs). Graphs B1 B2 B3 B4 B5 B6 Real test graphs 0.93 0.49 0.99 0.78 0.99 0.94 GraphRNN 0.94 0.45 0.97 0.95 0.78 0.96 DGMG † 0.84 0.29 0.85 0.89 0.74 0.70 Xia et al . † 0.84 0.41 0.89 0.93 0.72 0.78 DiGress 0.99 0.84 0.99 1.00 0.79 1.00 ConStruct 1.00 0.59 0.98 1.00 0.77 0.99 Plain (ours, backbone) 0.97 0.63 0.98 0.98 0.80 0.85 
+
+Status (ours) 0.98 0.85 0.99 0.99 0.87 0.91 
+
+graph: two from each MagicPlan stratum below 5% and one from each other stratum with enough programs, among programs with a feasible brief and 5–10 rooms. Each cell is the method’s first returned graph. Published generators of-ten return plausible graphs that miss the en-suite door (B2). Without a certifier, the status model meets the brief at least as often as the backbone for every program, and the certi-fied methods meet it in every returned graph; status + guard succeeds in fewer than 8 of 8 draws only where it abstains, which counts as a failure. 
+
+## G. Downstream floorplans 
+
+HouseDiffusion on our corpus. We retrain HouseDiffu-sion [41] on our training split and change only its graph interface. A plan is a set of elements: its rooms, plus one opening element per access pair, typed door, passage or un-specified . The graph enters only through attention masks: the corner tokens of two rooms attend to each other iff the 18 Table 12. Status-input ablation. Sampling success on hard briefs (95% interval, seed range), all programs and the mined suite; exact repair: edits per graph, share of draws changed, in-support access MMD ×10 3.Status input Sampling success Exact repair Flags Allowed Hard Seeds All Mined Edits Changed Acc. MMD – – 0.105 [0.095, 0.115] 0.10–0.11 0.422 0.700 0.70 0.53 18.0 
+
+✓ – 0.125 [0.114, 0.136] 0.12–0.14 0.464 0.726 0.63 0.49 15.6 – ✓ 0.409 [0.389, 0.431] 0.33–0.49 0.633 0.784 0.44 0.32 12.5 
+
+✓ ✓ 0.467 [0.444, 0.491] 0.38–0.56 0.675 0.792 0.38 0.27 11.0 Table 13. Success by support of the brief (both corpora, with the number of programs and of feasible briefs). The hard cell is the MagicPlan part of the first two columns. Support of the brief none <5% 5–50% ≥50% Plans (feasible) 414 (317) 180 (180) 496 (496) 898 (898) Plain, sampling 0.097 0.129 0.378 0.655 Status, sampling 0.403 0.614 0.765 0.764 Plain, filter 0.639 0.957 1.000 1.000 Status, filter 0.749 1.000 1.000 1.000 Plain, guard 0.730 0.965 0.982 0.975 Status, guard 0.730 0.958 0.980 0.968 Table 14. Expressive-encoder control (hard briefs, three seeds). Draws: generate-and-filter draws per sample on feasible hard briefs (an abstention counts its 64). Edits: pairs changed by repair per graph. Acc. MMD: access-degree MMD 2 × 10 3 of repaired graphs on in-support briefs. Bias: extra access edges per guarded graph against the same model’s exact samples. Sampling Filter ( ≤64) Exact repair Status guard Encoder Model Params Success Success Draws Edits Acc. MMD Success Bias Transformer plain 0.51M 0.105 0.732 17.6 0.70 18.0 0.799 +0.52 Transformer status 0.51M 0.467 0.822 3.3 0.38 11.0 0.798 +0.13 PPGN pairs plain 1.04M 0.112 0.730 17.5 0.55 13.6 0.810 +0.48 PPGN pairs status 1.04M 0.503 0.811 4.2 0.29 9.2 0.805 +0.14 Table 15. Held-out brief (H1–H6; three seeds). Success on the 1,976 programs it applies to and on its hard cell (support below 5%, both corpora, 1,093 programs; 95% interval); abstention; filter draws per sample; repair edits per graph. Certifier Model Success (all) Success (hard) Abst. Draws Edits Sampling only plain 0.334 0.021 [0.016, 0.026] 0.000 – –status 0.405 0.055 [0.044, 0.066] 0.000 – –Generate-and-filter ( ≤64) plain 0.503 0.102 [0.085, 0.120] 0.497 33.1 –status 0.587 0.254 [0.232, 0.275] 0.413 29.2 –Exact min-edit repair plain 0.970 0.945 [0.935, 0.955] 0.000 – 2.26 status 0.969 0.943 [0.932, 0.953] 0.000 – 1.85 Status guard plain 0.798 0.647 [0.626, 0.667] 0.202 – –status 0.810 0.670 [0.650, 0.689] 0.190 – –Retrieve-and-filter – 0.456 0.021 [0.013, 0.029] 0.544 – –
+
+rooms share a wall, and an opening’s tokens attend to its two rooms. Relative to the official code, we use our 11 room classes plus the three opening types and no front door, and these adjacency and access masks instead of HouseDiffu-19 real plan GraphRNN DiGress ConStruct NSPSG plain status only status + guard status + repair 
+
+published methods backbone FloorSight (ours) 
+
+× B2 
+
+Ba BBBC
+
+× B2 
+
+0/8 draws Ba BBBC
+
+✓ brief met 
+
+7/8 draws Ba BBBC
+
+× B2 
+
+0/8 draws Ba BBBC
+
+✓ brief met 
+
+8/8 draws Ba BBBC
+
+× B2 
+
+0/8 draws Ba BBBC
+
+× B2 
+
+1/8 draws Ba BBBC
+
+✓ brief met 
+
+6/8 draws Ba BBBC
+
+✓ brief met 
+
+8/8 draws 
+
+× B2 
+
+Ba Ba B BBBBBCK
+
+× B2 
+
+0/8 draws Ba Ba B BBBBBCK
+
+× B2, validity 
+
+0/8 draws Ba Ba B BBBBBCK
+
+× B2 
+
+0/8 draws Ba Ba B BBBBBCK
+
+✓ brief met 
+
+8/8 draws Ba Ba B BBBBBCK
+
+× B1, B2 
+
+0/8 draws Ba Ba B BBBBBCK
+
+× B2 
+
+2/8 draws Ba Ba B BBBBBCK
+
+✓ brief met 
+
+6/8 draws Ba Ba B BBBBBCK
+
+✓ brief met 
+
+7/8 draws 
+
+× B2, B4 
+
+Ba BBCL
+
+× B2, B4 
+
+0/8 draws Ba BBCL
+
+× B3, B4, validity 
+
+2/8 draws Ba BBCL
+
+× B2, B4 
+
+1/8 draws Ba BBCL
+
+✓ brief met 
+
+8/8 draws Ba BBCL
+
+× B2 
+
+1/8 draws Ba BBCL
+
+× B2 
+
+6/8 draws Ba BBCL
+
+✓ brief met 
+
+8/8 draws Ba BBCL
+
+✓ brief met 
+
+8/8 draws 
+
+× B2, B4 
+
+Ba BBCL
+
+× B2, B4 
+
+0/8 draws Ba BBCL
+
+✓ brief met 
+
+4/8 draws Ba BBCL
+
+× B2, B4 
+
+0/8 draws Ba BBCL
+
+✓ brief met 
+
+8/8 draws Ba BBCL
+
+× B2, B4 
+
+0/8 draws Ba BBCL
+
+✓ brief met 
+
+6/8 draws Ba BBCL
+
+✓ brief met 
+
+7/8 draws Ba BBCL
+
+✓ brief met 
+
+8/8 draws 
+
+✓ brief met 
+
+Ba Ba BBBCS
+
+× B2 
+
+1/8 draws Ba Ba BBBCS
+
+✓ brief met 
+
+4/8 draws Ba Ba BBBCS
+
+× B2 
+
+5/8 draws Ba Ba BBBCS
+
+✓ brief met 
+
+8/8 draws Ba Ba BBBCS
+
+× B2 
+
+5/8 draws Ba Ba BBBCS
+
+✓ brief met 
+
+6/8 draws Ba Ba BBBCS
+
+✓ brief met 
+
+8/8 draws Ba Ba BBBCS
+
+✓ brief met 
+
+8/8 draws 
+
+✓ brief met 
+
+BBBBCC
+
+✓ brief met 
+
+4/8 draws BBBBCC
+
+× B3, validity 
+
+6/8 draws BBBBCC
+
+✓ brief met 
+
+7/8 draws BBBBCC
+
+✓ brief met 
+
+8/8 draws BBBBCC
+
+× B3, validity 
+
+3/8 draws BBBBCC
+
+✓ brief met 
+
+7/8 draws BBBBCC
+
+✓ brief met 
+
+7/8 draws BBBBCC
+
+✓ brief met 
+
+8/8 draws 
+
+× B2 
+
+Bc Ba Ba BKL
+
+✓ brief met 
+
+1/8 draws Bc Ba Ba BKL
+
+× B2 
+
+5/8 draws Bc Ba Ba BKL
+
+× B2 
+
+3/8 draws Bc Ba Ba BKL
+
+✓ brief met 
+
+8/8 draws Bc Ba Ba BKL
+
+× B2, B5, validity 
+
+3/8 draws Bc Ba Ba BKL
+
+× B5, validity 
+
+5/8 draws Bc Ba Ba BKL
+
+✓ brief met 
+
+8/8 draws Bc Ba Ba BKL
+
+✓ brief met 
+
+8/8 draws 
+
+✓ brief met 
+
+Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+5/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+8/8 draws Bc Bc Ba Ba BBKL
+
+× B2, validity 
+
+7/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+8/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+6/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+6/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+8/8 draws Bc Bc Ba Ba BBKL
+
+✓ brief met 
+
+8/8 draws L living B bedroom K kitchen Ba bathroom C circulation S storage Bc balcony wall door passage door + passage Figure 7. Room graphs for random programs (generator seed 101), from programs with no support for the brief (top) to programs whose brief most training plans meet (bottom; the last two rows are ResPlan). Each method’s first returned graph, the requests it violates and how many of its 8 draws meet brief and validity. Table 16. HouseDiffusion drawing from each graph source (1,891 programs with a feasible brief; 4 drawings per graph, 3 generator seeds; HD training seed 1). Brief: every atom of the brief on the input graph and on the graph read back from the drawn plan. Valid: all validity requirements after drawing. Graph source Brief (graph) Valid (drawn) Brief (drawn) Compat. F1 Overlap ↓ All rooms KID ×10 3 FID Real graph 0.494 0.238 0.225 0.836 0.337 0.824 41.8 38.3 Plain, sampling 0.539 0.206 0.257 0.812 0.439 0.831 44.9 40.6 Plain + guard 1.000 0.244 0.481 0.812 0.455 0.830 46.8 41.9 Plain + exact repair 1.000 0.253 0.481 0.811 0.455 0.829 47.4 42.2 NSPSG 1.000 0.261 0.488 0.820 0.428 0.829 45.4 40.9 DiGress 0.772 0.227 0.405 0.829 0.382 0.828 42.1 38.6 MILP 8-best 1.000 0.251 0.482 0.790 0.520 0.829 58.5 50.1 
+
+Status + guard 1.000 0.237 0.485 0.811 0.451 0.828 46.3 41.5 
+
+Status + exact repair 0.999 0.238 0.486 0.810 0.453 0.827 46.3 41.6 
+
+20 real plan DiGress NSPSG plain status + guard                                                                   
+
+> published methods backbone FloorSight (ours)
+> ×B2 ✓brief kept
+> 4/4 drawings
+> ✓brief kept
+> 1/4 drawings
+> ×B2
+> 0/4 drawings
+> ✓brief kept
+> 3/4 drawings
+> ×B2 ×B2
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B1, B2
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B2, B4 ×B4
+> 0/4 drawings
+> ✓brief kept
+> 1/4 drawings
+> ×B2, B4
+> 0/4 drawings
+> ✓brief kept
+> 1/4 drawings
+> ×B2, B4 ✓brief kept
+> 2/4 drawings
+> ×B2, B4
+> 0/4 drawings
+> ×B2, B4
+> 0/4 drawings
+> ×B2, B4
+> 0/4 drawings
+> ✓brief kept ✓brief kept
+> 4/4 drawings
+> ✓brief kept
+> 3/4 drawings
+> ×B2
+> 0/4 drawings
+> ✓brief kept
+> 3/4 drawings
+> ✓brief kept ✓brief kept
+> 3/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ✓brief kept
+> 4/4 drawings
+> ×B2 ×B2
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B2, B5
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ✓brief kept ×B2, B4
+> 0/4 drawings
+> ×B5
+> 0/4 drawings
+> ✓brief kept
+> 2/4 drawings
+> ×B4, B5
+> 0/4 drawings Lliving Bbedroom Kkitchen Ba bathroom Ccirculation Sstorage Bc balcony door passage door the brief needs, not connecting its rooms
+
+Figure 8. HouseDiffusion drawings of the graphs of Fig. 7. Each graph is drawn four times, and each cell shows the first drawing keeping the brief, or else the first. Footers give the requests violated, black if the graph misses them and red if drawing loses them, and how many of the four drawings keep the brief. Red bars are doors a lost request needs that the drawing does not connect to both rooms. 
+
+sion’s single door mask. Each training seed runs 250k steps (batch 512). 
+
+Drawing and reading back. For the 1,891 programs with a feasible brief, the first returned graph of each method and generator seed is drawn K=4 times. The number of corners per room is sampled from training histograms with a ran-dom generator keyed by plan and drawing, so every graph source gets the same counts for the same program. Drawn plans are read back with the interface rule of Eq. (7) and a single gap of 0.1 normalized units (interface ≥ 0.04 ), cal-ibrated on validation geometry; on real test geometry this round trip reproduces 99.7% of recorded adjacency pairs in both sources and 99.9–100% of recorded openings, which bounds extraction error for every source. 
+
+Metrics. A drawing keeps the brief when its read-back graph meets it. We also report validity after drawing, com-patibility F1 between input and read-back graph, any ma-terial room overlap, every requested room present, and KID [4] and FID [13]. For these, every plan, real or drawn, is rendered by one renderer at 256 × 256 (rooms filled with their class color, outlined, openings as white segments) and embedded with the standard InceptionV3 pool features (2048-d); KID is the unbiased estimate with a cubic poly-nomial kernel over 100 subsets of 1,000, against the 2,074 door/passage-complete real test plans. Table 16 gives every graph source. 
+
+How drawing loses a requirement. An opening of the input graph is critical for the brief when removing it alone (keeping the wall) makes an atom that the input meets fail. 21 In the separate set of K=16 drawings per graph (generator seed 101, fresh diffusion noise), we take the drawings that lose a brief their certified input met although every room is drawn. In 89–92% of them (by graph source) a critical opening is not kept. Drawing keeps critical openings barely more often than the others, since HD never sees the brief. A second HD training seed gives the same picture: certified sources keep the brief in 0.49–0.51 of drawings against 0.25 for plain sampling and for the real graphs. On the mined suite, where every brief is the hindsight brief of the pro-gram’s own real plan, even the real graphs keep their own brief in only 0.52 of drawings, so geometry loses about half of a brief whatever its source. 
+
+Screening drawings. Since the brief is checked exactly on the read-back graph, a user can draw a certified graph several times and keep a drawing that passes. Checking validity as well, the first 16 drawings of a certified graph contain a plan that meets the brief and every validity re-quirement for 0.73–0.78 of programs, against 0.34 for real graphs. 
+
+Drawn plans for random programs. Figure 8 draws the graphs of Fig. 7. Certified graphs give HD the openings the brief needs, but HD may still drop them (red). 22

@@ -1,0 +1,39 @@
+{
+  "label": "2026-12-01",
+  "date": "2026-12-01",
+  "generated_at": "2026-12-01T09:36:29",
+  "count": 2,
+  "papers": [
+    {
+      "paper_id": "202612/01/2611.38814v1-floorsight-constraint-guided-generation-of-floorplan-room-graphs",
+      "section": "quick",
+      "title_en": "FloorSight: Constraint-Guided Generation of Floorplan Room Graphs",
+      "authors": "Harmanjot Singh, Konstantinos Divriotis, Michalis Vazirgiannis",
+      "date": "2026-11-28",
+      "pdf": "https://arxiv.org/pdf/2611.38814v1",
+      "score": "6.0",
+      "evidence": "约束引导的房间图生成",
+      "tldr": "针对平面布局设计中房间拓扑图需满足用户复杂需求的问题，本文研究约束引导的房间图生成方法，将套间浴室、不穿卧室可达厨房等要求表达为可精确校验的图性质。方法在逐步构建房间图时引入约束以满足稀有需求。实验表明其在罕见需求上显著优于成功率仅0.27的已有生成器，为层级化的房间图表示与生成提供了新思路。",
+      "tags": "query:csp",
+      "abstract_en": "Floorplan design begins with topology. A room graph records which rooms share a wall and which connect by a door or passage, and it fixes circulation, privacy and zoning before any geometry is drawn. Most learned layout generators take this graph as input. The requirements a user places on a home, such as an en-suite bathroom or a kitchen reachable without crossing a bedroom, are properties of this graph that can be checked exactly, so graph generation is the stage at which they can be guaranteed. We study how to generate room graphs that meet a user's brief, especially briefs that are rare in the training data, where published graph generators reach a success rate of at most 0.27. A generator that builds a graph step by step does not know which requirements are already met, which are still open and which it has made impossible. We show that for floorplan requirements this status can be computed exactly at every step by checking the sparsest and densest completions of the partial graph, and that standard message-passing encoders provably cannot infer it in general. We therefore feed the status to a masked graph generator and train it on real plans alone, with no reward or solver. Without a certifier, this lifts success on rare briefs from 0.10 to 0.47, while a more expressive encoder without the status stays at 0.11. With exact certifiers that guarantee the brief, the status cuts repair edits by 45% and the draws needed by filtering about fivefold. Downstream, certified graphs nearly double the briefs met in floorplans drawn by a diffusion-based layout generator, compared with unconstrained sampling. Supplying the exact feasibility status thus lets a learned generator meet rare user requirements under a guarantee, with far less correction.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "paper_id": "202612/01/2611.39028v1-o-star-open-vocabulary-object-search-through-spatio-temporal-reasoning-on-furniture-anchored-scene-graphs",
+      "section": "quick",
+      "title_en": "O-STaR: Open-Vocabulary Object Search through Spatio-Temporal Reasoning on Furniture-Anchored Scene Graphs",
+      "authors": "Rohit Menon, Gokul Krishna Chenchani, Yasmin Schmiede, Niklas Mueller-Goldingen, Hermann Blum, Maren Bennewitz",
+      "date": "2026-11-28",
+      "pdf": "https://arxiv.org/pdf/2611.39028v1",
+      "score": "6.0",
+      "evidence": "基于机器人感知构建家具锚定场景图用于物体搜索",
+      "tldr": "服务机器人在动态家居中寻找物品时观测稀疏且物品可能被移动，传统方法难以应对。作者提出O-STaR，基于稀疏的家具锚定场景图，结合大语言模型标注的放置先验、几何剪枝与持久物体位置信念进行时空推理。该方法支持开放词汇物体搜索，提升了机器人按需搜索的效率与鲁棒性。其场景图表示思路与跨楼层场景图预测在方法上具有关联性。",
+      "tags": "query:csp",
+      "abstract_en": "Locating everyday objects in dynamic home environments is challenging for service robots because observations are sparse and objects may be relocated between searches, without the robot's knowledge. In this paper, we study on-demand episodic object search in semi-structured homes. To solve this task, we propose Open-vocabulary Object Search through Spatio-Temporal Reasoning (O-STaR), which combines semantic placement priors, geometric pruning of compartments, and persistent object-location beliefs using sparse furniture-anchored scene graphs. A large language model (LLM) annotates the scene graph with inspection affordances, ranks furniture-level object locations, and provides an object-category size prior. O-STaR then grounds these outputs in the annotated scene graph and down-weights concealed locations that geometrically cannot contain the target. Target and incidental observations update the object-location beliefs across queries, while the affordances determine how locations are inspected. Long-term evaluations on HOMER+ and DynamicTHOR show that O-STaR significantly outperforms static and push-back LLM ranking methods. Furthermore, real-world robotic experiments demonstrate that our framework supports scene-graph-based search reasoning and embodied inspection, increasing search success from 53.3% for a baseline inspection policy to 86.7% for O-STaR.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "errors": []
+}

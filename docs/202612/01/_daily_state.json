@@ -1,0 +1,41 @@
+{
+  "date": "20261201",
+  "date_label": "",
+  "generated_at": "2026-12-01 09:36:28 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2611.38814v1",
+      "route": "202612/01/2611.38814v1-floorsight-constraint-guided-generation-of-floorplan-room-graphs",
+      "title": "FloorSight: Constraint-Guided Generation of Floorplan Room Graphs",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "约束引导的房间图生成",
+      "first_seen_at": "2026-12-01 09:36:28 UTC",
+      "updated_at": "2026-12-01 09:36:28 UTC"
+    },
+    {
+      "paper_id": "2611.39028v1",
+      "route": "202612/01/2611.39028v1-o-star-open-vocabulary-object-search-through-spatio-temporal-reasoning-on-furniture-anchored-scene-graphs",
+      "title": "O-STaR: Open-Vocabulary Object Search through Spatio-Temporal Reasoning on Furniture-Anchored Scene Graphs",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "基于机器人感知构建家具锚定场景图用于物体搜索",
+      "first_seen_at": "2026-12-01 09:36:28 UTC",
+      "updated_at": "2026-12-01 09:36:28 UTC"
+    }
+  ]
+}
