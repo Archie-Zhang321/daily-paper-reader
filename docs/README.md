@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-21 ~ 2026-11-30</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-22 ~ 2026-12-01</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 1 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>1</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-30 03:22:57 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-01 04:03:19 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,9 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日速读 1 篇：SuperNav-1.5 用结构化空间记忆改造智能体导航系统（6.0/10）。值得关注的是，它把空间记忆从“存地图”转向“组织可查询的空间结构”，这可能是提升导航稳定性的关键方向。普通读者可以先从这篇了解空间记忆的设计思路，再决定是否深入精读。</p>
+<p>今日速读1篇论文《Scene-aware Navigation with Spatial Memory》，未安排精读，整体评分6.0/10。</p>
+<p>最值得关注的是“场景感知导航+空间记忆”这一交叉方向，该论文正好落在该主题上，但6.0分说明亮点与不足并存，建议带着批判视角阅读。</p>
+<p>普通读者可先浏览其空间记忆如何服务导航决策的框架，再判断是否值得投入精读。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -94,7 +96,7 @@
     <strong class="dpr-home-dashboard-count">1 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SuperNav-1.5: Structured Spatial Memory For Agentic Navigation Systems">SuperNav-1.5: Structured Spatial Memory For Agentic Navigation Systems</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Scene-aware Navigation with Spatial Memory">Scene-aware Navigation with Spatial Memory</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">csp <strong>1</strong></span></div>
 </section>

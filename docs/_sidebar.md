@@ -1,6 +1,9 @@
 * <a class="dpr-sidebar-root-link" href="#/">首页</a>
 * <a class="dpr-sidebar-root-link dpr-sidebar-noactive-link" href="javascript:void(0)" data-dpr-hash="#/tutorial/README">使用教程</a>
 * Daily Papers
+  * 2026-11-22 ~ 2026-12-01 <!--dpr-date:20261122-20261201-->
+    * 速读区
+      * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/20261122-20261201/2611.35914v1-scene-aware-navigation-with-spatial-memory" data-sidebar-item="{&quot;title&quot;: &quot;Scene-aware Navigation with Spatial Memory&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2611.35914v1-scene-aware-navigation-with-spatial-memory&quot;, &quot;score&quot;: &quot;6.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;csp&quot;}], &quot;evidence&quot;: &quot;用于高效机器人导航与路径规划的空间记忆&quot;}">Scene-aware Navigation with Spatial Memory</a>
   * 2026-11-21 ~ 2026-11-30 <!--dpr-date:20261121-20261130-->
     * 速读区
       * <a class="dpr-sidebar-item-link dpr-sidebar-item-structured" href="#/20261121-20261130/2611.29912v2-supernav-15-structured-spatial-memory-for-agentic-navigation-systems" data-sidebar-item="{&quot;title&quot;: &quot;SuperNav-1.5: Structured Spatial Memory For Agentic Navigation Systems&quot;, &quot;link&quot;: &quot;https://arxiv.org/abs/2611.29912v2-supernav-15-structured-spatial-memory-for-agentic-navigation-systems&quot;, &quot;score&quot;: &quot;6.0&quot;, &quot;tags&quot;: [{&quot;kind&quot;: &quot;query&quot;, &quot;label&quot;: &quot;csp&quot;}], &quot;evidence&quot;: &quot;面向导航的结构化空间记忆与场景表示&quot;}">SuperNav-1.5: Structured Spatial Memory For Agentic Navigation Systems</a>

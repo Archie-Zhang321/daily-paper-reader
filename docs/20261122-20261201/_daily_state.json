@@ -1,0 +1,25 @@
+{
+  "date": "20261122-20261201",
+  "date_label": "2026-11-22 ~ 2026-12-01",
+  "generated_at": "2026-12-01 04:03:19 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2611.35914v1",
+      "route": "20261122-20261201/2611.35914v1-scene-aware-navigation-with-spatial-memory",
+      "title": "Scene-aware Navigation with Spatial Memory",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "用于高效机器人导航与路径规划的空间记忆",
+      "first_seen_at": "2026-12-01 04:03:19 UTC",
+      "updated_at": "2026-12-01 04:03:19 UTC"
+    }
+  ]
+}

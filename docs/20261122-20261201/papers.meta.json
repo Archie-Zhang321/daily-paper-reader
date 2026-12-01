@@ -1,0 +1,24 @@
+{
+  "label": "2026-11-22 ~ 2026-12-01",
+  "date": "2026-11-22 ~ 2026-12-01",
+  "generated_at": "2026-12-01T04:03:22",
+  "count": 1,
+  "papers": [
+    {
+      "paper_id": "20261122-20261201/2611.35914v1-scene-aware-navigation-with-spatial-memory",
+      "section": "quick",
+      "title_en": "Scene-aware Navigation with Spatial Memory",
+      "authors": "Huanhang Hu, Xiao Li, Lingyuan Yang, Tong Wang, Tianlong Sun, Jie Ding, Bo Chen, Ge Mu, Zhenhang Guo, Yuzheng Liu, Jiawei Wang, Zixuan Wang, Zihan Wang, Shizhe Zang, Xing Zhu, Yujun Shen, Yangyan Li, Xinghe Li",
+      "date": "2026-11-26",
+      "pdf": "https://arxiv.org/pdf/2611.35914v1",
+      "score": "6.0",
+      "evidence": "用于高效机器人导航与路径规划的空间记忆",
+      "tldr": "机器人在同一环境中重复运行时，若能积累空间记忆，后续导航应比首次探索更高效。该文将场景编码为带语义特征描述子的三维视觉token点云，并设计场景感知导航Transformer支持检索、定位与路径规划。系统在无记忆时用占据地图自主探索，有记忆时快速重定位并规划路线。该工作提升了机器人导航的空间记忆效率，但未涉及跨楼层场景图预测。",
+      "tags": "query:csp",
+      "abstract_en": "Memory is crucial for intelligent navigation systems, especially when a robot operates in the same environment multiple times. Intuitively, a return visit should be considerably more efficient than the first, since the robot is expected to have become more familiar with its surroundings after the initial run. To this end, we introduce a memory mechanism that encodes a scene as a point cloud of 3D visual tokens, each associating a spatial location with a semantics-aware feature descriptor. Paired with this representation is a navigation system that operates in two regimes: (1) autonomous initial exploration guided by an occupancy map when no memory is available, and (2) rapid retrieval, localization, and route planning by the Scene-aware Navigation Transformer with Spatial Memory once the memory is in place. The system additionally supports goal-directed exploration when retrieval finds no match and online memory updates from continuously incoming observations. It offers preliminary support for disambiguation of user requests by describing differences between matching objects so the user can choose the intended instance. Completing the system, which we term LingBot-Navi, a local planner executes the predicted route, keeping the full pipeline fast enough to run locally on edge compute. To facilitate model training, we collect a dataset comprising 511 captured scenes across seven domains, covering over 103,000 m$^2$ of mapped free floor area, from which 36 sites are held out to constitute a comprehensive evaluation benchmark. Extensive evaluation on both the widely used GOAT-Bench and our self-constructed benchmark demonstrates the capability of our approach, which even outperforms a navigation agent powered by frontier models such as GPT-6 Astra. The model, dataset, and benchmark are available at https://technology.robbyant.com/lingbot-navi and https://github.com/Robbyant/lingbot-navi.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "errors": []
+}
