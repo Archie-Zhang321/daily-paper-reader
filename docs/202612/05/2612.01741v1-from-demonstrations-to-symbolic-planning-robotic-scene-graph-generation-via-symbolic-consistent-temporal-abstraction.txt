@@ -1,0 +1,976 @@
+From Demonstrations to Symbolic Planning: Robotic Scene Graph
+Generation via Symbolic-Consistent Temporal Abstraction
+Haoyi Zheng1, Daniel Sliwowski1, Dongheui Lee1,2
+Abstract— Robotic demonstrations provide a rich source of
+task knowledge, which could be leveraged for robotic task
+planning. Explicit symbolic representations offer a structured
+interface between robotic observations and symbolic planning,
+enabling task knowledge to be reused across different tasks.
+However, constructing planning-ready symbolic representations
+from robotic demonstrations remains challenging, particularly
+in achieving temporally consistent abstraction and accurately
+grounded symbolic states. We propose a framework that
+converts robotic demonstrations into planning-ready symbolic
+representations by first segmenting demonstrations into sym-
+bolically consistent segments and then generating a symbolic
+scene graph for each segment through robot-prior-informed
+reasoning. The resulting scene graphs are further lifted into
+reusable Planning Domain Definition Language (PDDL) op-
+erators for downstream symbolic planning. Experiments on a
+multi-task manipulation dataset show that our method produces
+more accurate and planning-ready scene graphs than existing
+zero-shot baselines while avoiding excessive VLM inference. We
+further demonstrate a pipeline that reuses the automatically
+lifted symbolic operators for planning on previously unseen
+real-world tasks.
+I. INTRODUCTION
+Robotic demonstrations contain reusable task knowledge,
+yet automatically transforming demonstrations into reusable
+symbolic planning knowledge remains an open challenge. In
+well-defined setups and with well-designed prompts, mod-
+ern Vision-Language Models (VLMs) can directly generate
+action sequences, behavior trees, or Planning Domain Defi-
+nition Language (PDDL) files from robotic observations [1],
+[2], [3]. These works demonstrate the potential of VLMs
+for semantic understanding and flexible reasoning in certain
+domains. Building on these capabilities, we explore how
+to extract structured symbolic representations from robotic
+demonstrations to capture underlying task knowledge. This
+knowledge can then be transformed into reusable, transfer-
+able symbolic planning knowledge compatible with estab-
+lished planners. Among various symbolic representations,
+scene graphs provide a natural bridge between perception and
+symbolic planning by maintaining explicit correspondences
+between symbolic entities and raw observations.
+1Haoyi
+Zheng,
+Daniel
+Sliwowski
+and
+Dongheui
+Lee
+are
+with
+Autonomous
+Systems
+Lab,
+TU
+Wien,
+Austria. {haoyi.zheng,
+daniel.sliwowski, dongheui.lee}@tuwien.ac.at
+2Dongheui Lee is also with the Institute of Robotics and Mechatronics,
+German Aerospace Center (DLR), Germany.
+This work is supported in part by Korea Ministry of Trade, Industry and
+Energy (MOTIE) (RS-2024-00416440), EU project INVERSE (101136067),
+and NRF Future Pioneering Convergence Science and Technology Devel-
+opment Program (RS-2026-25547694).
+Details are available on the project website: https://tuwien-asl
+.github.io/sg2sp-humanoids-2026/
+Fig. 1.
+Our framework bridges robotic demonstrations and symbolic
+planning by transforming demonstrations into planning-ready symbolic
+scene graphs and reusable planning operators. It first identifies temporally
+consistent symbolic segments, constructs symbolic scene graphs, and finally
+induces planning operators for downstream task planning.
+Recent VLMs have enabled zero-shot scene graph genera-
+tion [4], [5]. However, existing methods perform frame-wise
+inference and do not exploit temporal structure in robotic
+demonstrations. Robotic manipulation, in contrast, requires
+not only understanding the spatial configuration of a scene
+(e.g., objects and their relations), but also capturing the
+temporal evolution of demonstrations (e.g., action sequences
+and symbolic state changes). Although observations are
+captured continuously, the underlying symbolic world state
+changes only when a manipulation action alters object states
+or relations. Repeatedly invoking a VLM for every frame is
+therefore not only computationally expensive but also prone
+to producing temporally inconsistent symbolic representa-
+tions due to independent predictions across adjacent frames.
+Therefore, segmenting a demonstration and generating scene
+graphs for each segment provides a natural way to abstract
+robotic demonstrations into symbolic representations.
+Moreover, symbolic representations for robotic task plan-
+ning
+should
+be
+logically
+coherent,
+unambiguous,
+and
+manipulation-centered.
+Existing
+scene
+graph
+generation
+methods primarily target scene understanding rather than task
+planning [6]. Compared with general visual data, robotic
+demonstration datasets naturally incorporate synchronized
+robot observations. Moreover, robotic application scenarios
+generally exhibit a constrained distribution of manipulation-
+relevant objects and interactions, providing valuable cues for
+© 2026 IEEE. Personal use of this material is permitted. Permission from IEEE must be obtained for all other uses, in any current or future media,
+including reprinting/republishing this material for advertising or promotional purposes, creating new collective works, for resale or redistribution to servers
+or lists, or reuse of any copyrighted component of this work in other works.
+arXiv:2612.01741v1  [cs.RO]  1 Dec 2026
+
+
+constructing planning-ready symbolic representations.
+We argue that robotic demonstrations provide substan-
+tially richer prior knowledge than generic images. Instead
+of asking a VLM to freely generate scene graphs, we ex-
+ploit robot-specific priors—including temporal consistency,
+manipulation-oriented object typing, and gripper observa-
+tions to guide symbolic abstraction. In this work, we propose
+a framework that first segments robotic demonstrations into
+symbolic-consistent segments and generates scene graphs
+with a VLM in a zero-shot manner. Moreover, we demon-
+strate that the generated scene graphs can be used to induce
+reusable PDDL planning operators for downstream task
+planning. Our contributions are:
+• A symbolic boundary detection method for accurate
+zero-shot temporal abstraction of robotic demonstra-
+tions into symbolically consistent segments.
+• A scene graph generation framework that leverages
+manipulation object typing, robot observations, and
+physical support reasoning to generate planning-ready
+symbolic scene graphs.
+• A symbolic lifting pipeline that automatically induces
+reusable PDDL operators from grounded scene graphs,
+bridging foundation-model perception and symbolic
+task planning.
+II. RELATED WORKS
+A. VLM-Driven Scene Graph Generation
+With the development of VLMs, the paradigm of scene
+graph generation has shifted from a detection-classification-
+centered problem to a structured generation task [7] and has
+been proven to be beneficial for downstream reasoning such
+as Visual Question Answering (VQA) [8]. More recently,
+zero-shot scene graph generation frameworks with modern
+VLMs have been developed [4], [5], [9]. These methods
+exploit visual priors, including spatial constraints [4], [5],
+[9] and semantic priors [4], to reduce the search space of
+candidate object relations. Nevertheless, such priors are pri-
+marily designed for generic image understanding and remain
+largely vision-centric. In robotic manipulation, richer sources
+of structured information are naturally available, including
+robot proprioceptive states (e.g., gripper status) and object-
+gripper geometric relationships. Moreover, scene graphs in
+robotic manipulation should be planner-ready representations
+rather than purely language descriptions, placing higher
+demands on semantic correctness and physical consistency.
+B. Temporal Segmentation of Robotic Demonstrations
+For long-horizon robotic demonstrations, temporal seg-
+mentation aims to partition demonstrations into meaningful
+task phases. Existing methods exploit visual cues, such as
+handcrafted image features [10], [11] and pretrained visual
+embeddings used by Universal Visual Decomposer (UVD)
+[12] and Action Boundary Detection (ABD) [13], [14], or
+semantic cues obtained from tracking entities like hands [1]
+and manipulated objects [15]. However, visual changes may
+not reflect semantic state transitions [16]. Robotic demonstra-
+tions also provide symbolic cues, including object proximity
+[17] and gripper states [16], [18]. Unlike prior work rely-
+ing on fiducial markers in constrained environments [17],
+our method combines these cues with foundation models
+to identify symbolically consistent segments across diverse
+manipulation tasks.
+C. Symbolic Task Planning with VLM and LLMs
+Recent advances in VLMs and large language models
+(LLMs) have enabled robotic task planning with reduced
+reliance on manually specified symbolic planning pipelines.
+Existing works have explored generating PDDL problems
+[3], [19], step-wise descriptions[1], and behavior trees[2],
+[20] using foundation models, allowing robots to perform
+high-level reasoning from observations. More recently, [21]
+has demonstrated that scene graphs could be used to facil-
+itate VLM-driven planning. While these approaches show
+impressive planning capabilities, they primarily focus on the
+planning process itself rather than constructing a reusable
+symbolic world representation that bridges perception and
+reasoning. In particular, an effective intermediate represen-
+tation should both facilitate turning continuous observations
+into structured symbolic states (lifting) and preserve explicit
+mapping between symbolic entities and their correspond-
+ing visual observations (grounding). Scene graphs naturally
+satisfy these requirements, motivating our focus on reliable
+scene graph construction as the interface between perception
+and symbolic planning.
+III. PROBLEM STATEMENT
+We consider the problem of constructing a sequence of
+temporally consistent symbolic scene graphs from robotic
+demonstrations. The input consists of three modalities: (i) an
+RGB video sequence V = {It}T
+t=1, (ii) synchronized robot
+observations containing gripper states R = {rt}T
+t=1 and (iii)
+action annotations T = {τi}N
+i=1, where N is the number of
+actions, and each τi is a triplet of action a, start time tstart
+a
+and end time tend
+a
+. These temporal intervals are not required
+to be accurate, and the actions are not necessarily atomic
+ones. Moreover, we assume we know the set of objects in
+the scene O = {oi}M
+i=1, where M is the number of objects.
+Our objective is to infer a sequence of symbolic scene
+graphs, G = {Gi}K
+i=1, and their corresponding symbolic-
+consistent segment P = {pi}K
+i=1, where K is the number
+of symbolic-consistent segments. Each Gi is a scene graph,
+Gi = (Oi, Ei, Ai). Oi ⊆O are the objects. The object-object
+relations Ei and object attributes Ai are represented using bi-
+nary predicates. Different from scene graph generation where
+only relations Ei are considered, we keep Ai because they
+are necessary for task planning. Given the relation predicate
+set Epred and attribute predicate set Apred, Ei ⊆O×Epred×
+O is the relations set and Ai ⊆O × Apred is the attributes
+set. Every graph Gi is mapped to its temporal symbolic-
+consistent segments pi = (tstart
+si
+, tend
+si ), where Gi maintains
+valid throughout the interval. The resulting sequence of scene
+graphs serves as a grounded symbolic representation that can
+be further lifted into symbolic planning formalisms such as
+PDDL, which can be used for a generalizable task planner.
+
+
+Fig. 2.
+Overview of the framework. First, symbolic boundary detection outputs symbolic-consistent segments of the demonstration (Section IV-A). Second,
+with each symbolic-consistent segment, we generate scene graphs in three stages: symbolic query generation, scene graph completion, and support relation
+completion (Section IV-B). Moreover, with the scene graphs, we induce PDDL files for a downstream symbolic task planner (Section IV-C). Finally, we
+reuse the induced planning domain knowledge and scene graph generation framework to achieve online task planning on unseen new tasks (Section IV-D).
+IV. METHODOLOGY
+A. Symbolic Boundary Detection
+In this study, we define a symbolic-consistent segment
+as a temporal interval within which task-relevant symbolic
+relations remain invariant. Given robotic RGB video V, robot
+proprioceptive data R, and action-level language descriptions
+T , our goal at this stage is to find symbolically consistent
+segments P. For example, the task ”pour water into cup
+with left gripper”, could involve three segments like ”hold-
+ing bottle before pouring”, ”pouring water into cup”, and
+”holding bottle after pouring”. To achieve this sub-task level
+segmentation, we develop the pipeline as shown in Figure 2.
+Preprocessing: Assuming that a list of objects in the scene
+is given, we detect all non-gripper objects using Grounding-
+DINO [22] and track them throughout the video with Seg-
+ment Anything 3 (SAM3) [23]. The grippers are detected
+separately using a fine-tuned YOLOv8 model and also
+tracked with SAM3. To avoid SAM3 segmenting the entire
+robot arm, gripper masks are refined by intersecting the
+SAM3 masks with the corresponding YOLOv8 bounding
+boxes. Finally, depth maps are estimated using Video Depth
+Anything [24].
+Symbolic Segmentation: There are two types of detectors in
+our symbolic segmentation framework: proximity detectors
+and gripper detectors. The proximity detector offers us
+information about which object the gripper is potentially
+interacting with, and the gripper detector gives us the exact
+boundary of grasping or releasing. The proximity detector
+involves 3 modules: language parsing, bounding-box prox-
+imity (BBox proximity), and depth proximity.
+• Language Parsing: We extract action-related nouns
+from the language description and match them to the
+detected objects and grippers using Sentence-BERT [25]
+embedding similarity.
+• Bounding-box Proximity: We take the bounding boxes
+from the selected objects’ or grippers’ SAM3 masks and
+calculate pairwise proximity according to the overlap
+between the gripper’s and the object’s inflated bounding
+boxes.
+• Depth Proximity: We also compute depth proximity. For
+each object pair, we calculate their average depth dif-
+ference and determine depth proximity by thresholding
+the depth difference.
+The final proximity is determined by the intersection of the
+bounding-box proximity and the depth proximity. Moreover,
+the gripper detectors are implemented by thresholding the
+gripper open scales. The parameters are manually selected,
+with the bounding-box inflation ratio and depth-difference
+threshold shared across tasks, while the gripper-width thresh-
+old is task-specific due to different gripper types and objects’
+sizes. Finally, we combine all the segments detected by both
+proximity and gripper detectors.
+Segment Refinement: Although changes in proximity and
+gripper states provide useful cues for symbolic state transi-
+tions, directly treating every change as a segment boundary
+often leads to over-segmentation. To address this, we refine
+the segments by removing unnecessary segments. Specifi-
+cally, we discard gripper-closing events that are not supported
+by object-proximity cues, and remove redundant proximity
+segments when corresponding gripper boundaries are de-
+tected, as gripper state transitions are regarded as reliable and
+less uncertain cues [18]. In addition, bimanual manipulation
+may produce duplicated proximity observations for the same
+interaction. We therefore merge such segments by removing
+proximity segments whose temporal IoU exceeds a threshold.
+B. Scene Graph Generation
+We formulate the scene graph generation problem as a
+template completion problem, rather than a pairwise relation
+
+
+Fig. 3.
+VLM prompting details. (A) Prompts for VLM in different stages of scene graph generation (Section IV-B). (B) Prompts for VLM in online task
+planning goal generation (Section IV-D). Parameters in braces are highlighted in blue.
+generation problem as seen in [4], [5], [9]. As shown in
+Figure 2, our method involves three stages: symbolic query
+generation, scene graph completion, and support relation
+completion. Notably, we assume that we are generating scene
+graphs in a closed vocabulary manner, where the set of
+possible predicates and the types of objects involved for the
+predicates are known. The prompts are shown in Figure 3
+(A).
+Stage I: Symbolic Query Generation: In this stage, we first
+construct a symbolic query template specifying candidate
+object relations and object attributes. This formulation avoids
+free VLM generation and instead organizes the reasoning
+process into a set of structured queries. We first acquire
+manipulation-oriented object types for all appeared objects.
+For example, a cup’s type is container. In practice, we cache
+the mapping from objects to their types, invoking the VLM
+only for unknown objects once and reusing the cached map-
+pings thereafter. We then identify candidate object-object and
+gripper-object pairs using bounding-box and depth proximity.
+Symbolic queries are instantiated according to predicate
+applicability with our predicate vocabulary. For example, a
+bottle-cup pair could be assigned with {pouring, none}, and
+a bottle could be assigned with attribute {contain pourable,
+no pourable}.
+Stage II: Scene Graph Completion: With the generated
+queries, we then prompt the VLM to complete them. Given
+an image observation, scene graph template, action context,
+and the binary gripper states, the VLM completes the sym-
+bolic queries to output scene graphs, instead of generating
+arbitrary object relations from scratch. Moreover, we adopted
+the idea of visual prompting from [1], where we highlight
+the objects in the image with colored mask contours and text
+labels as shown in Figure 2.
+Stage III: Support Relation Completion: Although the
+symbolic query completion stage predicts local object rela-
+tions, the resulting scene graph may still violate physical
+support constraints. We therefore introduce a lightweight
+support reasoning stage to recover missing support rela-
+tions. We define a scene graph as physically consistent if
+every object is ultimately supported by either a gripper
+or a supporting surface through support relations such as
+holding, inside, or on, depending on the predicate vocabulary.
+First, we construct a directed support graph by selecting
+all support-related predicates into a unified support graph.
+Then, for every object o ∈O (except for grippers and the
+supporting surface like the table), we examine whether it has
+a direct support parent in the support graph. Objects with in-
+degree deg−(o) = 0 are regarded as physically incomplete. If
+physically incomplete objects exist, we invoke the VLM once
+to recover their missing support relations and merge these
+support relations into the original scene graph to produce
+the final physically consistent representation.
+C. Symbolic Planner Induction
+The symbolic scene graphs generated in the previous stage
+are not the final objective of our framework. Instead, they
+serve as grounded symbolic world representations that should
+be automatically lifted into symbolic planning formalisms.
+In this work, we demonstrate this capability by inducing a
+PDDL planning domain from the generated scene graphs.
+Specifically, we aim to obtain the operators:
+α = ⟨param, pre, eff+, eff−⟩
+(1)
+where param are parameters of the operator, which is a
+sequence of involved objects, with order and object types.
+pre, eff+ and eff−stand for preconditions, add effects, and
+delete effects, respectively.
+For each action a in the processed dataset, we select the
+initial frame scene graph G0 and end frame scene graph
+G1. A transition associated with action a is represented as
+T(a) = (G0, G1, eff+
+a , eff−
+a ). We compute eff+
+a , eff−
+a as the
+difference between the initial and final scene graphs.
+eff+
+a = G1 \ G0, eff−
+a = G0 \ G1
+(2)
+Transition effects eff+
+a and eff−
+a are grounded with specific
+object instances, whereas operator effects eff+ and eff−
+are their lifted, object-agnostic counterparts. We therefore
+replace the object with its object type obtained in Section
+
+
+IV.B. Both action descriptions and scene graph entities are
+converted into symbolic object types. For example: action de-
+scription ”Grasp the green bottle with the right gripper” can
+be converted to grasp(container, gripper), and scene graph
+edge on(blue bowl, table) can be converted to on(container,
+surface). We denote the transition after replacing object
+names with object types as:
+ˆT(ˆa) = ( ˆG0, ˆG1, ˆ
+eff
++, ˆ
+eff
+−)
+(3)
+After replacing object names with their corresponding
+object types, we transform the natural-language action
+description a into an abstract action ˆa, represented as
+action name(param), where param denotes the list of
+object types involved in the action. We then group the
+transitions according to the abstract action ˆa. We denote the
+shared abstract action as an action pattern ˆap and the group
+Γˆap for this action pattern ˆap can be formulated as:
+Γˆap = { ˆTi(ˆa)|ˆa = ˆap}
+(4)
+Each transition ˆTi consists of the initial symbolic state
+G0,i = (O0,i, E0,i, A0,i) and the corresponding add and
+delete effects,
+ˆ
+eff
++
+i
+and
+ˆ
+eff
+−
+i . The operator preconditions
+are induced by identifying predicates that are consistently
+present in the initial states of all transitions within the same
+action pattern:
+pre =
+|Γˆap|
+\
+i=1
+( ˆE0,i ∪ˆA0,i),
+(5)
+Similarly, we can induce the effects as:
+eff+ =
+|Γˆap|
+\
+i=1
+ˆ
+eff
++
+i , eff−=
+|Γˆap|
+\
+i=1
+ˆ
+eff
+−
+i ,
+(6)
+In practice, the set intersection is approximated by setting
+a threshold on predicate occurrence frequency. With the
+preconditions and effects, we can format them in the PDDL
+grammar and output the domain file for PDDL planning. In
+this domain file, symbolic world rules are encoded that can
+be used for unseen new tasks.
+D. Online Task Planning
+During deployment, symbolic planning requires two in-
+puts: (1) a PDDL domain, which specifies reusable action
+operators, and (2) a PDDL problem, which defines the initial
+state and the desired goal. While the proposed framework
+induces the domain from demonstrations as in Section IV-
+C, the PDDL problem must be constructed online from the
+current observation and the user instruction.
+To construct the initial state, we reuse the proposed scene
+graph generation pipeline (Section IV-B) as a symbolic
+grounding module. Given an RGB image captured by the
+robot, the pipeline generates a planning-ready symbolic
+scene graph, which is subsequently converted into PDDL.
+To specify the task goal, we prompt the VLM to translate a
+natural-language instruction into its symbolic representation
+using the induced planning knowledge. The prompt is shown
+TABLE I
+OVERVIEW OF THE EVALUATION TASKS FROM ROBOCOIN DATASET
+No.
+Task Name
+Actions
+# Objects
+Robot: AgileX Cobot Magic
+1
+Pour Water Pink Cup
+grasp, pour, place
+2
+2
+Storage Fruit Basket
+grasp, place
+6
+3
+Storage Fruit Bowl
+grasp, place
+6
+4
+Wipe the Table
+stand, wipe
+2
+5
+Make Fruit Salad
+grasp, place
+6
+Robot: Galaxea R1 Lite
+6
+Pour Liquid
+grasp, pour, place
+3
+7
+Pour Solid
+grasp, pour, place
+3
+8
+Toggle Drawer Red
+open, close
+1–5
+9
+Toggle Drawer Yellow
+open, close
+1–7
+Robot: Realman RMC AIDA L
+10
+Pass Bowl
+grasp, pass, place
+1
+11
+Basket Storage Banana
+grasp, place
+2
+12
+Fruit Storage
+grasp, place
+2–3
+in Fig. 3(B). The resulting symbolic goal and initial state
+together define the PDDL problem. Finally, the induced
+PDDL domain and the generated PDDL problem are passed
+to the PyperPlan planner in Unified-Planning [26] to generate
+an executable action plan.
+V. EXPERIMENTS
+Our experiments aim to answer three research questions:
+(Q1) Can the proposed symbolic boundary detection method
+extract accurate symbolic-consistent segments? (Q2) Can the
+proposed scene graph generation framework generate accu-
+rate symbolic scene graphs? (Q3) Is the extracted scene graph
+representation planning-ready, and what planning knowledge
+can be induced from it?
+A. Data, Tasks and Evaluation Metrics
+We select 12 tasks from the bimanual manipulation dataset
+RoboCOIN [27], with different embodiments and diverse
+task and action categories. Details can be found in Table I.
+We randomly sample five demonstrations from each task. We
+annotate the dataset using a scene graph annotator tool devel-
+oped based on ATLAS [28], where both symbolic-consistent
+segments and scene graphs are annotated. These data and
+tasks are used to evaluate symbolic boundary detection, scene
+graph generation, and inducing operators for task planning.
+To answer (Q1), symbolic boundary selection is evaluated
+using Detection Rate (F1 under a ±1s tolerance), Number
+Error, and Mean Absolute Error (MAE). For (Q2), scene
+graph generation is evaluated on relations (Rel.), attributes
+(Attr.), and the complete graph (Both) using VLM Calls/Key
+Frame (Calls/KF), Precision, Recall, F1, and Exact Match
+(EM) metrics.
+For task planning evaluation, we demonstrate four real-
+world manipulation tasks using a Franka Emika FR3 robot
+with an Intel RealSense D435i hand-eye RGB camera. These
+tasks involve unseen objects and scene configurations that
+are not included in the RoboCOIN demonstrations used for
+
+
+Fig. 4.
+Representative execution snapshots of four previously unseen real-world manipulation tasks. Images are arranged chronologically from left to
+right. In Task 1, the red bowl initially contains beans, requiring the robot to pour them out before transferring the fruits. In Task 2, the plastic container
+is initially tilted, requiring the robot to place it upright before collecting the Lego blocks. In Task 3, only the blue bowl is initially empty, so the robot
+selects it as the target container for the fruits. In Task 4, the robot sorts the Lego blocks according to their colors.
+Fig. 5.
+Example symbolic boundary detection on a pouring task. The
+colored bars visualize the segments between the boundaries, and the red
+dotted lines visualize the ground truth boundary frames. The ground truth
+boundaries’ corresponding frames are shown at the top of the figure.
+operator induction. Task details and representative executions
+are shown in Fig. 4.
+B. Baselines
+For evaluation of symbolic boundary detection (Q1), we
+compare our proposed method against the following base-
+lines and ablated versions of our proposed method:
+• Action Boundary Detection (ABD): ABD detects
+action boundaries based on changes in cosine similarity
+between visual features [14]. We use the object-centric
+feature variant introduced in [13].
+• Universal Visual Decomposer (UVD): UVD segments
+long-horizon demonstrations into subtasks [12], based
+on the assumption that visual embedding distances
+increase monotonically within each segment.
+• Heuristics: Following [16], we use a proprioception-
+based heuristic to identify boundaries based on changes
+in gripper state or near-zero end-effector velocity.
+• Ours without Refinement: An ablated variant of our
+TABLE II
+BOUNDARY DETECTION COMPARISON
+Method
+Detection Rate↑
+Number Error↓
+MAE↓
+ABD
+0.560
+1.150
+2.556
+UVD
+0.751
+0.867
+2.466
+Heuristics
+0.495
+3.550
+1.418
+Ours w/o Refine
+0.630
+3.467
+1.497
+Ours
+0.889
+0.367
+1.521
+TABLE III
+SCENE GRAPH GENERATION COMPARISON
+Method
+Calls
+/KF↓
+Type
+Precision
+↑
+Recall
+↑
+F1
+↑
+EM
+↑
+PRISM-0
+6.697
+Rel.
+0.736
+0.685
+0.710
+0.199
+Attr.
+N/A
+N/A
+N/A
+N/A
+Both
+N/A
+N/A
+N/A
+N/A
+VeriGraph
+SGG
+1.000
+Rel.
+0.824
+0.832
+0.828
+0.431
+Attr.
+0.505
+0.491
+0.498
+0.028
+Both
+0.657
+0.650
+0.653
+0.009
+Ours
+1.986
+Rel.
+0.930
+0.939
+0.935
+0.778
+Attr.
+0.896
+0.905
+0.901
+0.678
+Both
+0.912
+0.921
+0.916
+0.563
+method that combines proximity- and gripper-based
+segments without further refinement.
+For scene graph generation evaluation (Q2), we used
+midframes extracted from our symbolic-consistent segments
+and compared our method with two single-frame scene graph
+generation baselines:
+• PRISM-0: PRISM-0 is a zero-shot scene graph genera-
+tion pipeline that performs pairwise relation inference of
+object-object relations with a geometry filter [5]. Since
+we use more advanced models, we adapt this pipeline
+with chain-of-thought prompting.
+• VeriGraph SGG: VeriGraph enables downstream VLM
+
+
+TABLE IV
+PLANNING PERFORMANCES OF DIFFERENT TASKS
+Task 1
+Task 2
+Task 3
+Task 4
+Planning Success Rate
+5/5
+3/5
+4/5
+5/5
+Fig. 6.
+Comparison of per-frame and symbolic-consistent segment-
+level scene graph generation. Colored intervals indicate when the attribute
+upright(glass cup) is predicted to hold. Per-frame inference suffers from
+transient prediction errors, whereas symbolic-consistent segmentation yields
+temporally consistent symbolic states.
+reasoning of robotic tasks with scene graphs [21]. It
+extracts scene graphs with chain-of-thought, simple one-
+stage prompting. Only the scene graph generator (SGG)
+is used for the baseline.
+For fairness in comparison, we use the GPT-5 model for all
+scene graph generation experiments with the same predicate
+vocabulary. Originally, for both baselines, attributes are not
+included. Due to its pairwise reasoning structure, we have
+not included attribute inference in PRISM-0, but we add this
+feature to VeriGraph by slightly modifying its prompt.
+VI. RESULTS
+A. Symbolic Boundary Detection Results
+To answer (Q1), we first evaluate whether the proposed
+symbolic boundary detection method can accurately iden-
+tify symbolic-consistent segments. The results of symbolic
+boundary detection are shown in Table II. Our method
+achieves the highest Detection Rate (0.889), outperforming
+the strongest baseline (UVD) by 13.8 percentage points. It
+also yields the smallest Number Error (0.367), indicating
+that the refinement effectively suppresses over- and under-
+segmentation. Although the heuristic baseline achieves the
+lowest MAE, its substantially lower Detection Rate and
+highest number error suggest that it is prone to over-
+segmentation.
+Qualitatively, as shown in Fig. 5, vision-based meth-
+ods may detect visual changes that do not correspond to
+actual symbolic state changes, as illustrated by the false
+positive boundary between true positive boundary frames
+0–32. In contrast, the heuristic baseline over-segments due
+to inconsistent motion-velocity patterns and misses semantic
+events such as pouring that occur without gripper events. By
+combining visual object proximity with robot proprioception,
+our method produces more reliable symbolic boundaries.
+B. Scene Graph Generation Results
+To answer (Q2), we evaluate the quality of the generated
+scene graphs. The results are summarized in Table III.
+Prompting in the VeriGraph [21] manner requires only one
+VLM call per key frame but often produces incomplete
+or hallucinated scene graphs, resulting in relatively low
+precision, recall, F1, and exact match (EM), especially for
+attribute prediction. PRISM-0 [5] adopts pairwise prompt-
+ing, which is effective for relation prediction but does not
+naturally support object attribute prediction. In addition,
+processing each object pair independently limits global scene
+reasoning and may lead to inconsistent relation predictions.
+Overall, our method achieves the best performance
+across all evaluated metrics. Compared with VeriGraph-
+style prompting, our method requires a moderate increase
+in VLM calls (1.986 vs. 1.000 Calls/KF) while substantially
+improving relation and attribute prediction. Compared with
+PRISM-0, our method provides unified relation and attribute
+prediction with higher relation accuracy while requiring
+fewer than two VLM calls per key frame. Figure 6 further
+demonstrates the importance of symbolic boundary detection
+before scene graph generation. Compared with an ablated
+per-frame inference variant, generating one scene graph for
+each symbolic-consistent segment enhances temporal consis-
+tency of symbolic representations while avoiding excessive
+VLM calls.
+C. PDDL Induction Results
+To answer (Q3), we evaluate whether the PDDL operators
+induced from 12 RoboCOIN tasks could generalize to output
+feasible plans in unseen long-horizon manipulation tasks.
+As shown in Fig. 4, the induced domain is reused without
+TABLE V
+EXAMPLES OF AUTOMATICALLY INDUCED SYMBOLIC OPERATORS FROM DEMONSTRATIONS
+Operator
+Parameters
+Preconditions
+Effects
+grasp obj
+(gripper, object)
+gripper empty(gripper), on(object, surface)
+holding(gripper, object), ¬ on(object, surface),
+¬ gripper empty(gripper)
+place obj
+(gripper, object, container)
+holding(gripper, object), on(container, table),
+upright(container), no pourable(container)
+inside(object, container), gripper empty(gripper),
+¬ holding(gripper, object)
+pass
+(container, gripper1, gripper2)
+holding(gripper1, container), gripper empty(gripper2),
+upright(container), no pourable(container)
+holding(gripper2, container), gripper empty(gripper1),
+¬ holding(gripper1, container), ¬ gripper empty(gripper2)
+pour
+(gripper, container1, container2)
+holding(gripper, container1), upright(container2),
+on(container2, table), contain pourable(container1),
+no pourable(container2)
+contain pourable(container2), no pourable(container1),
+¬ contain pourable(container1), ¬ no pourable(container2)
+
+
+modification to plan four real-world tasks involving novel
+objects and scene configurations. Using the generated scene
+graphs as symbolic initial states, the planner successfully
+produces feasible plans, achieving the success rates reported
+in Table IV.
+Representative induced operators are shown in Table V.
+Without manually programming or modifying PDDL oper-
+ators, the induced operators exhibit interpretable symbolic
+structures and can be directly reused for planning in pre-
+viously unseen tasks. Regarding the failure cases, in Task
+2, the VLM incorrectly labels the tilted transparent plastic
+container as upright, whereas in Task 3, it incorrectly
+predicts whether the container contains pourable contents.
+These cases illustrate how errors in VLM-based scene graph
+grounding can propagate to downstream planning.
+VII. CONCLUSION AND DISCUSSION
+This paper presents a framework for converting robotic
+demonstrations into planning-ready symbolic representa-
+tions. We introduce a framework that first segments demon-
+strations into symbolic-consistent segments, enabling effi-
+cient scene graph generation and enhancing temporal con-
+sistency. With a three-stage scene graph generation proce-
+dure comprising symbolic query generation, scene graph
+completion, and support relation completion, the proposed
+framework generates symbolic scene graphs accurately and
+efficiently. Furthermore, we demonstrate that the generated
+scene graphs can be automatically lifted into reusable PDDL
+operators, establishing an automated pipeline from robotic
+demonstrations to symbolic task planning. However, our
+evaluation is limited to 60 demonstration episodes across
+12 tasks, and broader evaluation is needed to assess gen-
+eralization across more diverse tasks and environments. The
+current method also relies on predefined object and predicate
+vocabularies, manually selected thresholds, and handcrafted
+heuristics, which may limit its scalability. Future work will
+explore larger and more diverse datasets while relaxing these
+assumptions.
+REFERENCES
+[1] B. Wang, J. Zhang, S. Dong, I. Fang, and C. Feng, “Vlm see, robot do:
+Human demo video to robot action plan via vision language model,”
+in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.
+IEEE, 2025.
+[2] J. Ao, F. Wu, Y. Wu, A. Swiki, and S. Haddadin, “Llm-as-bt-planner:
+Leveraging llms for behavior tree generation in robot task planning,”
+in Proc. IEEE Int. Conf. Robot. Autom.
+IEEE, 2025.
+[3] V. Aregbede, P. Forte, H. Gupta, H. Andreasson, U. K¨ockemann, and
+A. J. Lilienthal, “Here’s your pddl problem file! on using vlms for
+generating symbolic pddl problem files,” in Proc. IEEE Int. Conf.
+Robot. Autom.
+IEEE, 2025.
+[4] A. Dutta, K. S. Mehrab, M. Sawhney, A. Neog, M. Khurana, S. Fatemi,
+A. Pradhan, M. Maruf, I. Lourentzou, A. Daw et al., “Open world
+scene graph generation using vision language models,” arXiv preprint
+arXiv:2506.08189, 2025.
+[5] A. Elskhawy, M. Li, N. Navab, and B. Busam, “Prism-0: A predicate-
+rich scene graph generation framework for zero-shot open-vocabulary
+tasks,” arXiv preprint arXiv:2504.00844, 2025.
+[6] H. Li, G. Zhu, L. Zhang, Y. Jiang, Y. Dang, H. Hou, P. Shen, X. Zhao,
+S. A. A. Shah, and M. Bennamoun, “Scene graph generation: A
+comprehensive survey,” Neurocomputing, 2024.
+[7] R. Li, S. Zhang, D. Lin, K. Chen, and X. He, “From pixels to
+graphs: Open-vocabulary scene graph generation with vision-language
+models,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit.,
+2024.
+[8] C. Mitra, B. Huang, T. Darrell, and R. Herzig, “Compositional
+chain-of-thought prompting for large multimodal models,” in Proc.
+IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2024.
+[9] Q. Gu, A. Kuwajerwala, S. Morin, K. M. Jatavallabhula, B. Sen,
+A. Agarwal, C. Rivera, W. Paul, K. Ellis, R. Chellappa et al.,
+“Conceptgraphs: Open-vocabulary 3d scene graphs for perception and
+planning,” in Proc. IEEE Int. Conf. Robot. Autom.
+IEEE, 2024.
+[10] J. Lu, W. Xia, D. Wang, Z. Wang, B. Zhao, D. Hu, and X. Li, “Koi:
+Accelerating online imitation learning via hybrid key-state guidance,”
+in Proc. Conf. Robot Learn.
+PMLR, 2025.
+[11] H. Ye, Y. Xiao, C. Lu, and P. Cai, “Unidomain: Pretraining a unified
+PDDL domain from real-world demonstrations for generalizable robot
+task planning,” in Adv. Neural Inf. Process. Syst., 2026.
+[12] Z. Zhang, Y. Li, O. Bastani, A. Gupta, D. Jayaraman, Y. J. Ma, and
+L. Weihs, “Universal visual decomposer: Long-horizon manipulation
+made easy,” in Proc. IEEE Int. Conf. Robot. Autom.
+IEEE, 2024.
+[13] W. Yang, A. Tikna, Y. Zhao, Y. Zhang, L. Palopoli, M. Roveri,
+and J. Pajarinen, “Extracting visual plans from unlabeled videos via
+symbolic guidance,” in Proc. Conf. Robot Learn.
+PMLR, 2025.
+[14] Z. Du, X. Wang, G. Zhou, and Q. Wang, “Fast and unsupervised action
+boundary detection for action segmentation,” in Proc. IEEE/CVF Conf.
+Comput. Vis. Pattern Recognit., 2022.
+[15] J. Li, Y. Zhu, Y. Xie, Z. Jiang, M. Seo, G. Pavlakos, and Y. Zhu,
+“Okami: Teaching humanoid robots manipulation skills through single
+video imitation,” in Proc. Conf. Robot Learn.
+PMLR, 2025.
+[16] J. Chen, H. Fang, H.-S. Fang, and C. Lu, “Towards effective utilization
+of mixed-quality demonstrations in robotic manipulation via segment-
+level selection and optimization,” in Proc. IEEE Int. Conf. Robot.
+Autom.
+IEEE, 2025.
+[17] R. Caccavale, M. Saveriano, A. Finzi, and D. Lee, “Kinesthetic
+teaching and attentional supervision of structured tasks in human–
+robot interaction,” Auton. Robots, vol. 43, no. 6, 2019.
+[18] T. Eiband, J. Liebl, C. Willibald, and D. Lee, “Online task segmen-
+tation by merging symbolic and data-driven skill recognition during
+kinesthetic teaching,” Robot. Auton. Syst., 2023.
+[19] K. Shirai, C. C. Beltran-Hernandez, M. Hamaya, A. Hashimoto,
+S. Tanaka, K. Kawaharazuka, K. Tanaka, Y. Ushiku, and S. Mori,
+“Vision-language interpreter for robot task planning,” in Proc. IEEE
+Int. Conf. Robot. Autom.
+IEEE, 2024.
+[20] X. Zhao, Y. Wang, Y. Wu, F. Wu, T. Sun, Z. Miao, S. Haddadin,
+and A. Knoll, “Video-to-bt: Generating reactive behavior trees from
+human demonstration videos for robotic assembly,” in Proc. IEEE Int.
+Conf. Robot. Autom.
+IEEE, 2026.
+[21] D. Ekpo, M. Levy, S. Suri, C. Huynh, A. Swaminathan, and A. Shri-
+vastava, “Verigraph: Scene graphs for execution verifiable robot plan-
+ning,” in Proc. IEEE Int. Conf. Robot. Autom.
+IEEE, 2026.
+[22] S. Liu, Z. Zeng, T. Ren, F. Li, H. Zhang, J. Yang, Q. Jiang, C. Li,
+J. Yang, H. Su et al., “Grounding dino: Marrying dino with grounded
+pre-training for open-set object detection,” in Proc. Eur. Conf. Comput.
+Vis.
+Springer, 2024.
+[23] N. Carion, L. Gustafson, Y.-T. Hu, S. Debnath, R. Hu, D. Suris,
+C. Ryali, K. V. Alwala, H. Khedr, A. Huang et al., “Sam 3: Segment
+anything with concepts,” arXiv preprint arXiv:2511.16719, 2025.
+[24] S. Chen, H. Guo, S. Zhu, F. Zhang, Z. Huang, J. Feng, and B. Kang,
+“Video depth anything: Consistent depth estimation for super-long
+videos,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit.
+IEEE, 2025.
+[25] N. Reimers and I. Gurevych, “Sentence-bert: Sentence embeddings
+using siamese bert-networks,” in Proc. Conf. Empir. Methods Nat.
+Lang. Process. (EMNLP-IJCNLP), 2019.
+[26] A. Micheli, A. Bit-Monnot, G. R¨oger, E. Scala, A. Valentini,
+L. Framba, A. Rovetta, A. Trapasso, L. Bonassi, A. E. Gerevini et al.,
+“Unified planning: Modeling, manipulating and solving ai planning
+problems in python,” SoftwareX, 2025.
+[27] S. Wu, X. Liu, S. Xie, P. Wang, X. Li, B. Yang, Z. Li, K. Zhu, H. Wu,
+Y. Liu et al., “Robocoin: An open-sourced bimanual robotic data col-
+lection for integrated manipulation,” arXiv preprint arXiv:2511.17441,
+2025.
+[28] S. Stanovcic, D. Sliwowski, and D. Lee, “Atlas: An annotation tool
+for long-horizon robotic action segmentation,” in Proc. IEEE Int. Conf.
+Adv. Robot. Social Impacts (ARSO).
+IEEE, 2026.

@@ -1,0 +1,57 @@
+{
+  "date": "20261205",
+  "date_label": "",
+  "generated_at": "2026-12-05 01:49:44 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2612.04994v1",
+      "route": "202612/05/2612.04994v1-in4graph-incremental-global-temporal-4d-scene-graph-generation-for-dynamic-human-environments",
+      "title": "In4Graph: Incremental Global-Temporal 4D Scene Graph Generation for Dynamic Human Environments",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向具身智能体从流式3D观测增量生成4D场景图",
+      "first_seen_at": "2026-12-05 01:49:44 UTC",
+      "updated_at": "2026-12-05 01:49:44 UTC"
+    },
+    {
+      "paper_id": "2612.01472v1",
+      "route": "202612/05/2612.01472v1-explaining-knowledge-utilization-in-heterogeneous-gnns-for-3d-semantic-scene-graphs",
+      "title": "Explaining Knowledge Utilization in Heterogeneous GNNs for 3D Semantic Scene Graphs",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "通过异构GNN从多模态感知推断三维语义场景图",
+      "first_seen_at": "2026-12-05 01:49:44 UTC",
+      "updated_at": "2026-12-05 01:49:44 UTC"
+    },
+    {
+      "paper_id": "2612.01741v1",
+      "route": "202612/05/2612.01741v1-from-demonstrations-to-symbolic-planning-robotic-scene-graph-generation-via-symbolic-consistent-temporal-abstraction",
+      "title": "From Demonstrations to Symbolic Planning: Robotic Scene Graph Generation via Symbolic-Consistent Temporal Abstraction",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "csp"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "从机器人演示中生成面向规划的符号场景图",
+      "first_seen_at": "2026-12-05 01:49:44 UTC",
+      "updated_at": "2026-12-05 01:49:44 UTC"
+    }
+  ]
+}

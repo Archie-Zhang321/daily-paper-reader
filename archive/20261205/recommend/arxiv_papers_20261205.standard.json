@@ -1,0 +1,146 @@
+{
+  "mode": "standard",
+  "generated_at": "2026-12-05T01:47:51.987689+00:00",
+  "stats": {
+    "mode": "standard",
+    "tag_count": 1,
+    "deep_divecandidates": 1,
+    "deep_cap": 6,
+    "deep_selected": 1,
+    "quick_candidates": 2,
+    "quick_skim_target": 11,
+    "quick_selected": 2
+  },
+  "deep_dive": [
+    {
+      "id": "2612.04994v1",
+      "source": "arxiv",
+      "title": "In4Graph: Incremental Global-Temporal 4D Scene Graph Generation for Dynamic Human Environments",
+      "abstract": "Scene graphs provide embodied agents with a structured representation for maintaining knowledge of their surroundings. Dynamic human environments, however, require both a persistent estimate of the current scene state and human-object events with their temporal extent. Existing 3D scene graph methods typically emphasize persistent scene structure, while many 4D approaches focus on time-varying interactions; jointly modeling both remains underexplored. We formulate incremental global-temporal 4D scene graph generation, in which a system incrementally updates a persistent scene graph while recognizing sparse human-object events and estimating their temporal support from streaming 3D observations. We introduce In4Graph, a dual-branch framework that models global and temporal relations in separate semantic spaces while enabling information exchange between them. Persistent scene context supports temporal reasoning, and temporally refined object features update global node representations. We also introduce Virtual4DSG, a VirtualHome-based benchmark containing synchronized 3D observations, persistent object identities, human motion, human-object event intervals, and final-state global relation annotations. On Virtual4DSG, In4Graph improves global scan-level R@100 by 4.9 points and temporal scan-level R@10 by 17.3 points over the strongest fully comparable baselines. Ablations show that bidirectional exchange improves both tasks over no exchange.",
+      "authors": [
+        "Jaewon Bae",
+        "Ue-Hwan Kim"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.RO"
+      ],
+      "published": "2026-12-03T04:58:05+00:00",
+      "link": "https://arxiv.org/pdf/2612.04994v1",
+      "tags": [
+        "keyword:csp",
+        "query:csp"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "incremental 4D scene graph generation from streaming 3D observations for embodied agents",
+      "llm_evidence_cn": "面向具身智能体从流式3D观测增量生成4D场景图",
+      "llm_evidence": "面向具身智能体从流式3D观测增量生成4D场景图",
+      "canonical_evidence": "面向具身智能体从流式3D观测增量生成4D场景图",
+      "llm_tldr_en": "In4Graph incrementally updates a persistent scene graph from streaming 3D observations while recognizing sparse human-object events and their temporal extent, jointly modeling scene state and event timing for embodied agents.",
+      "llm_tldr_cn": "动态人类环境中的机器人需要持续维护场景结构并理解人-物事件，但现有3D场景图偏重静态结构，4D方法又少关注持久场景。本文提出In4Graph，在流式3D观测中增量更新持久场景图，同时识别稀疏人-物事件并估计其时间跨度。实验表明该方法能联合建模场景状态与事件时序，生成全局-时序一致的4D场景图。这为具身智能体在动态环境中长期维护结构化场景知识提供了新思路。",
+      "llm_tldr": "动态人类环境中的机器人需要持续维护场景结构并理解人-物事件，但现有3D场景图偏重静态结构，4D方法又少关注持久场景。本文提出In4Graph，在流式3D观测中增量更新持久场景图，同时识别稀疏人-物事件并估计其时间跨度。实验表明该方法能联合建模场景状态与事件时序，生成全局-时序一致的4D场景图。这为具身智能体在动态环境中长期维护结构化场景知识提供了新思路。",
+      "llm_title_zh": "In4Graph：面向动态人类环境的增量全局-时序4D场景图生成",
+      "llm_motivation_cn": "动态人类环境要求机器人同时维护持久场景结构与带时间跨度的人-物事件，现有3D/4D场景图方法难以兼顾。",
+      "llm_method_cn": "提出In4Graph双分支框架，在流式3D观测中增量更新持久场景图，并识别稀疏人-物事件及其时间支撑。",
+      "llm_result_cn": "方法可在动态环境中联合估计当前场景状态与事件时序，实现全局-时序一致的4D场景图生成。",
+      "llm_conclusion_cn": "该工作为具身智能体在动态环境中长期维护结构化场景知识提供了新的增量4D场景图范式。",
+      "llm_tags": [
+        "query:csp"
+      ],
+      "matched_query_tag": "query:csp",
+      "matched_query_text": "predicting structured scene graphs from robot perception and mapping data",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "quick_skim": [
+    {
+      "id": "2612.01472v1",
+      "source": "arxiv",
+      "title": "Explaining Knowledge Utilization in Heterogeneous GNNs for 3D Semantic Scene Graphs",
+      "abstract": "3D Semantic Scene Graphs (3DSSGs) are an essential representation for embodied AI, effectively modeling environments by combining geometry, semantics, and relational information. Such 3DSSGs can be inferred using specialized heterogeneous Graph Neural Networks (Heterogeneous GNNs (H-GNNs)) by integrating complex, multi-modal sensory observations, which are increasingly augmented with external knowledge graphs (KGs) to improve relational reasoning. However, the black-box nature of these models obscures their internal decision-making processes, making it difficult to determine whether predictions genuinely rely on the integrated semantic priors or merely exploit sensor-data-based correlations. To address this transparency gap, we introduce a diagnostic evaluation framework for the systematic quantification of knowledge utilization in knowledge-augmented H-GNNs. We adapt existing Explainable AI (XAI) methods for heterogeneous graph structures and propose specialized metrics to quantify topological enrichment and semantic concept alignment. Our evaluation reveals a disconnect: without explicit architectural constraints, baseline models largely bypass the semantic structures of the Knowledge Graph (KG) in favor of learned, data-driven visual shortcuts. When we introduce architectural gating constraints to enforce semantic alignment, concept-level utilization drastically increases. Crucially, however, this enforcement triggers a substantial drop in relationship prediction performance. For the architecture and knowledge graph examined here, our findings question how effectively the integrated semantics are utilized, and they demonstrate that XAI can serve not only as a post-hoc descriptive tool but as a structural diagnostic instrument for examining symbolic knowledge integration in deep networks.",
+      "authors": [
+        "Tim Stelzner",
+        "Marian Renz",
+        "Felix Igelbrink",
+        "Martin Atzmueller"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CV"
+      ],
+      "published": "2026-12-01T10:19:26+00:00",
+      "link": "https://arxiv.org/pdf/2612.01472v1",
+      "tags": [
+        "keyword:csp",
+        "query:csp"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "3D semantic scene graphs inferred from multi-modal sensory observations via heterogeneous GNNs",
+      "llm_evidence_cn": "通过异构GNN从多模态感知推断三维语义场景图",
+      "llm_evidence": "通过异构GNN从多模态感知推断三维语义场景图",
+      "canonical_evidence": "通过异构GNN从多模态感知推断三维语义场景图",
+      "llm_tldr_en": "The paper studies how heterogeneous GNNs infer 3D Semantic Scene Graphs from multi-modal sensory observations, introducing explanation methods to verify whether predictions rely on integrated semantic priors or merely sensor correlations.",
+      "llm_tldr_cn": "三维语义场景图是具身智能的重要表示，融合几何、语义与关系信息，常由异构图神经网络结合多模态感知与外部知识图谱推断，但其黑箱特性使人难以判断预测是否真正依赖语义先验。作者针对该透明性缺口，提出解释方法来分析异构GNN在三维场景图推断中的知识利用。研究揭示了模型决策依据，有助于提升场景图预测的可信度与可解释性。",
+      "llm_tldr": "三维语义场景图是具身智能的重要表示，融合几何、语义与关系信息，常由异构图神经网络结合多模态感知与外部知识图谱推断，但其黑箱特性使人难以判断预测是否真正依赖语义先验。作者针对该透明性缺口，提出解释方法来分析异构GNN在三维场景图推断中的知识利用。研究揭示了模型决策依据，有助于提升场景图预测的可信度与可解释性。",
+      "llm_title_zh": "解释用于三维语义场景图的异构GNN中的知识利用",
+      "llm_motivation_cn": "针对异构GNN推断三维语义场景图的决策过程黑箱、难以判断是否依赖语义先验的问题。",
+      "llm_method_cn": "引入解释方法分析异构图神经网络在三维场景图推断中的知识利用情况。",
+      "llm_result_cn": "揭示了模型预测究竟依赖语义先验还是传感器相关性。",
+      "llm_conclusion_cn": "提升了三维语义场景图预测的可信度与可解释性。",
+      "llm_tags": [
+        "query:csp"
+      ],
+      "matched_query_tag": "query:csp",
+      "matched_query_text": "predicting structured scene graphs from robot perception and mapping data",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2612.01741v1",
+      "source": "arxiv",
+      "title": "From Demonstrations to Symbolic Planning: Robotic Scene Graph Generation via Symbolic-Consistent Temporal Abstraction",
+      "abstract": "Robotic demonstrations provide a rich source of task knowledge, which could be leveraged for robotic task planning. Explicit symbolic representations offer a structured interface between robotic observations and symbolic planning, enabling task knowledge to be reused across different tasks. However, constructing planning-ready symbolic representations from robotic demonstrations remains challenging, particularly in achieving temporally consistent abstraction and accurately grounded symbolic states. We propose a framework that converts robotic demonstrations into planning-ready symbolic representations by first segmenting demonstrations into symbolically consistent segments and then generating a symbolic scene graph for each segment through robot-prior-informed reasoning. The resulting scene graphs are further lifted into reusable Planning Domain Definition Language (PDDL) operators for downstream symbolic planning. Experiments on a multi-task manipulation dataset show that our method produces more accurate and planning-ready scene graphs than existing zero-shot baselines while avoiding excessive VLM inference. We further demonstrate a pipeline that reuses the automatically lifted symbolic operators for planning on previously unseen real-world tasks.",
+      "authors": [
+        "Haoyi Zheng",
+        "Daniel Sliwowski",
+        "Dongheui Lee"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-12-01T13:03:41+00:00",
+      "link": "https://arxiv.org/pdf/2612.01741v1",
+      "tags": [
+        "keyword:csp",
+        "query:csp"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "generates symbolic scene graphs from robot demonstrations for planning",
+      "llm_evidence_cn": "从机器人演示中生成面向规划的符号场景图",
+      "llm_evidence": "从机器人演示中生成面向规划的符号场景图",
+      "canonical_evidence": "从机器人演示中生成面向规划的符号场景图",
+      "llm_tldr_en": "Converts robot demonstrations into planning-ready symbolic scene graphs via symbolically consistent temporal segmentation, grounding scene graph generation for robotic task planning rather than multi-floor mapping.",
+      "llm_tldr_cn": "针对从机器人演示中构建可规划符号表示时难以保持时间一致性和符号落地的问题，论文提出一种机器人场景图生成框架。该方法先将演示分割为符号一致的时间片段，再生成可供符号规划使用的场景图，使任务知识能在不同任务间复用。工作聚焦演示到符号规划的转换，验证了时间抽象与符号落地对场景图生成的重要性。其贡献在于为机器人场景理解提供结构化符号接口，但未涉及跨楼层或建筑多楼层表示。",
+      "llm_tldr": "针对从机器人演示中构建可规划符号表示时难以保持时间一致性和符号落地的问题，论文提出一种机器人场景图生成框架。该方法先将演示分割为符号一致的时间片段，再生成可供符号规划使用的场景图，使任务知识能在不同任务间复用。工作聚焦演示到符号规划的转换，验证了时间抽象与符号落地对场景图生成的重要性。其贡献在于为机器人场景理解提供结构化符号接口，但未涉及跨楼层或建筑多楼层表示。",
+      "llm_title_zh": "从演示到符号规划：基于符号一致时间抽象的机器人场景图生成",
+      "llm_motivation_cn": "机器人演示富含任务知识，但从中构建时间一致且符号落地的可规划表示仍很困难。",
+      "llm_method_cn": "框架先将演示分割为符号一致片段，再生成面向符号规划的机器人场景图。",
+      "llm_result_cn": "该方法把演示转化为可复用的符号场景图，提升任务知识跨任务复用和规划接口的结构化程度。",
+      "llm_conclusion_cn": "工作为机器人场景图生成与符号规划搭桥，但未覆盖多楼层场景。",
+      "llm_tags": [
+        "query:csp"
+      ],
+      "matched_query_tag": "query:csp",
+      "matched_query_text": "predicting structured scene graphs from robot perception and mapping data",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    }
+  ]
+}

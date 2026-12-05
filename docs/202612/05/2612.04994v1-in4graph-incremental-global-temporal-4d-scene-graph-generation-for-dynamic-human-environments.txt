@@ -1,0 +1,1255 @@
+In4Graph: Incremental Global–Temporal 4D Scene Graph Generation
+for Dynamic Human Environments
+Jaewon Bae1, Ue-Hwan Kim1∗
+1Gwangju Institute of Science and Technology (GIST), South Korea
+jaewonbae@gm.gist.ac.kr, uehwan@gist.ac.kr
+Accepted to AAAI 2027. Pre-camera-ready author version.
+Abstract
+Scene graphs provide embodied agents with a structured rep-
+resentation for maintaining knowledge of their surroundings.
+Dynamic human environments, however, require both a per-
+sistent estimate of the current scene state and human–object
+events with their temporal extent. Existing 3D scene graph
+methods typically emphasize persistent scene structure, while
+many 4D approaches focus on time-varying interactions;
+jointly modeling both remains underexplored. We formulate
+incremental global–temporal 4D scene graph generation, in
+which a system incrementally updates a persistent scene graph
+while recognizing sparse human–object events and estimat-
+ing their temporal support from streaming 3D observations.
+We introduce In4Graph, a dual-branch framework that mod-
+els global and temporal relations in separate semantic spaces
+while enabling information exchange between them. Persistent
+scene context supports temporal reasoning, and temporally re-
+fined object features update global node representations. We
+also introduce Virtual4DSG, a VirtualHome-based bench-
+mark containing synchronized 3D observations, persistent ob-
+ject identities, human motion, human–object event intervals,
+and final-state global relation annotations. On Virtual4DSG,
+In4Graph improves globalscan-levelR@100by 4.9points and
+temporal scan-level R@10 by 17.3 points over the strongest
+fully comparable baselines. Ablations show that bidirectional
+exchange improves both tasks over no exchange.
+1
+Introduction
+An embodied agent must know both what is true now and
+what happened, to which objects, and when. Persistent state
+supports search, manipulation, and planning, while event
+timing explains how that state changed (Rana et al. 2023; Gu
+et al. 2024; Werby et al. 2024). A graph that only accumulates
+observations can retain stale relations after an object moves; a
+separate event pipeline does not directly update that memory.
+Dynamic human environments make the joint problem
+difficult. Global relations such as on may persist through ob-
+servation gaps, whereas grab is sparse. Endpoints may be
+occluded or leave the view, and events can invalidate prior
+evidence. The model must retain identity-linked context, re-
+strict temporal reasoning to motion-centered human–object
+neighborhoods, and exchange information without merging
+the two predicate spaces.
+Existing work largely separates these capabilities. Incre-
+mental 3D scene graphs maintain world-anchored structure
+∗Corresponding author.
+4D Scene Graph
+(Global + Temporal) 
+chair
+Dynamic 4D World 
+t
+t + n
+Incremental
+Global edge
+Temporal edge
+facing
+facing
+Moni
+tor
+Door
+jamb
+on
+Cup
+key
+board
+grab
+closeby
+on
+Mouse
+Human
+Human
+Power
+socket
+closeby
+Desk
+closeby
+on
+on
+Desk
+Pen
+on
+Pen
+Time
+closeby
+Moni
+tor
+chair
+facing
+on
+Mouse
+mat
+key
+board
+facing
+closeby
+Wall
+phone
+Figure 1: Task overview. As the environment changes from
+time t to t+n, the global graph updates the current scene state
+while the temporal graph marks the human–object relations
+active at each time step.
+(Kim et al. 2020; Wu et al. 2021, 2023); video and 4D scene
+graphs emphasize time-varying relations (Ji et al. 2020; Cong
+et al. 2021; Yang et al. 2023; Nguyen et al. 2025). Separate
+pipelines do not exchange evidence between persistent state
+estimation and event recognition, while collapsing both out-
+puts into one head does not explicitly preserve their different
+semantics and supervision. In Virtual4DSG, 91.4% of tem-
+poral annotations share an endpoint pair with the final-state
+graph, motivating object-level exchange while retaining sep-
+arate targets.
+We formulate incremental global–temporal 4D scene
+graph generation: a model incrementally updates a persis-
+tent global graph and predicts frame-wise human–object
+temporal relations from the same 3D stream. We intro-
+duce In4Graph, a dual-branch global–temporal framework
+with (i) a persistent cached neighborhood for branch-specific
+candidate graphs, (ii) staged global-to-temporal node/edge
+injection and temporal-to-global object feedback, and (iii)
+movement-reset global averaging and max-based temporal
+arXiv:2612.04994v1  [cs.CV]  3 Dec 2026
+
+
+scan scoring. A causal skeleton encoder provides an auxil-
+iary visible human-motion cue.
+We also introduce Virtual4DSG, a 527-sequence bench-
+mark pairing final-state global relations with interval-level
+human–object events over identity-consistent 3D observa-
+tions, including a dedicated limited-observation analysis
+(Sec. 3). Our contributions are the incremental global–
+temporal task, In4Graph’s staged bidirectional feature ex-
+change, and a scene-disjoint benchmark supporting joint
+evaluation of both outputs.
+2
+Related Work
+Image and video scene graphs.
+Image SGG introduced
+dense relation annotations and joint object–predicate infer-
+ence (Krishna et al. 2017; Xu et al. 2017; Zellers et al. 2018;
+Yang et al. 2018). Later work improved context and long-tail
+robustness (Tang et al. 2019, 2020). Video benchmarks ex-
+tended triplets to object tubes and temporal intervals (Shang
+et al. 2017, 2019); subsequent models used global context,
+spatial–temporal transformers, and end-to-end set prediction
+(Liu et al. 2020; Cong et al. 2021; Zheng, Chen, and Jin
+2022; Wang et al. 2024). Action Genome provides dense
+human-centric spatio-temporal graphs (Ji et al. 2020). These
+methods model relations over time but do not maintain an
+incrementally updated world-state graph as a separate output.
+3D and embodied scene graphs.
+Static 3D scene graph
+research introduced hierarchical scene representations and
+point-cloud relation prediction (Armeni et al. 2019; Wald
+et al. 2020; Zhang et al. 2021; Wang et al. 2023). Scene-
+GraphFusion and MonoSSG estimate such graphs incremen-
+tally from RGB-D or monocular streams (Wu et al. 2021,
+2023). Open-vocabulary methods enrich 3D graphs with
+foundation-model semantics (Gu et al. 2024; Koch et al.
+2024; Werby et al. 2024), while 3D scene graphs also sup-
+port large-scale task planning (Rana et al. 2023). Robotic
+mapping systems additionally represent moving agents and
+long-term change (Rosinol et al. 2020; Hughes, Chang, and
+Carlone 2022; Schmid et al. 2024). These works motivate
+persistent spatial memory, but generally do not jointly super-
+vise temporal predicates and their support alongside global
+relations.
+Dynamic and 4D scene graphs.
+4D-OR provides time-
+indexed multi-view scene graphs and human pose (Özsoy
+et al. 2022); PSG-4D jointly models panoptic entities, tracks,
+and temporal relations in RGB-D video (Yang et al. 2023).
+Motion-aware contrastive learning and 2D-to-4D transfer
+further improve temporal 4D graph prediction (Nguyen et al.
+2025; Wu et al. 2025). Recent work on WSGG predicts
+per-timestamp world graphs containing observed and tem-
+porarily unobserved objects (Peddi et al. 2026), while Event-
+Grounding Graphs connect events to spatial memories for
+retrieval (Nguyen, Verdoja, and Kyrki 2026). Our task dif-
+fers by requiring one streaming model to output a persistent
+final-state graph and human–object events with temporal ex-
+tent as separate but interacting outputs.
+RGB-D sequences
+2D Instance Masks
+Incremental
+3D Point Clouds
+Visibility-Masked
+3D Skeletons
+Camera
+Poses
+Global–Temporal 4D Scene Graph Annotations  
+Objects
+ - {id: 2,   class: character,    bounding_box: {center, size}}
+ - {id: 232, class: kitchentable, bounding_box: {center, size}}
+ - {id: 541, class: plate,        bounding_box: {center, size}}
+Global Relationships
+ - [2,   541, closeby]
+ - [541, 232, on     ]
+Temporal Relationships
+ - [2, 541, grab, [start, end]]
+ - [2, 541, put,  [start, end]]
+Figure 2: Overview of Virtual4DSG. Synchronized RGB-
+D frames, 2D instance masks, 3D point clouds, visibility-
+masked human skeletons, and camera poses are linked
+through persistent identities to final-state global relations
+and human–object event intervals.
+3
+Virtual4DSG Benchmark
+No prior benchmark in Table 1 jointly evaluates a final
+accumulated scene state and human–object event intervals
+in identity-consistent 3D streams. Virtual4DSG provides
+paired supervision for controlled joint evaluation rather than
+assessing mapping and event recognition in isolation.
+Construction and scale.
+We modify VirtualHome (Puig
+et al. 2018) to generate 527 RGB-D sequences (257 frames
+on average) from 47 household scenes: approximately 135K
+frames, 188 object classes, eight global predicates, nine
+temporal predicates, and 1,026 event intervals. Global la-
+bels describe final state (e.g., on and closeby); temporal la-
+bels mark bounded interactions (e.g., grab). Scene-disjoint
+train/validation/test splits allocate approximately 65%, 15%,
+and 20% of both scenes and sequences. Further dataset statis-
+tics, including the distributions of global and temporal pred-
+icates, are provided in the supplementary material.
+Paired supervision.
+Figure 2 summarizes the synchro-
+nized observations and paired targets. Persistent identities
+align the modalities with final-state global relation triplets
+and human–object event intervals. 91.4% (938/1,026) of
+events involve a pair also present in the final-state graph,
+motivating object-level exchange without conflating the tar-
+gets. A limited-observation subset tests previously observed
+endpoints under heavy occlusion.
+4
+Method
+In4Graph extends an incremental 3D backbone into a
+dual-branch global–temporal framework. Its technical core
+
+
+Dataset / Benchmark
+3D
+grounding
+Relation supervision
+Human
+pose
+Partial-observation
+evaluation
+Global
+relations
+Temporal
+relations
+Separate
+G/T targets
+3DSSG (Wald et al. 2020)
+✓
+✓
+–
+–
+–
+–
+VH-AG (Qiu et al. 2023)
+–
+–
+✓
+–
+–
+–
+4D-OR (Özsoy et al. 2022)
+✓
+✓
+✓
+–
+✓
+–
+PSG-4D (Yang et al. 2023)
+✓
+–
+✓
+–
+–
+–
+ActionGenome4D (Peddi et al. 2026)
+✓
+✓
+✓
+–
+–
+✓
+Virtual4DSG (Ours)
+✓
+✓
+✓
+✓
+✓
+✓
+Table 1: Benchmark supervision relevant to global–temporal 4D scene understanding. Separate G/T targets indicates distinct
+final-state global-relation and temporal-relation targets. Human pose denotes frame-aligned pose or skeleton supervision;
+Virtual4DSG provides visibility-masked simulator skeletons. Partial-observation evaluation indicates explicit unobserved-
+object evaluation or a dedicated full/limited split. Checkmarks refer to information released as benchmark supervision.
+is a persistent cached neighborhood, branch-specific graph
+views, staged bidirectional exchange, and movement-reset
+global averaging and max-based temporal scan scoring. We
+reuse MonoSSG’s association/keyframe machinery and the
+FAN spatial backbone of SceneGraphFusion (Wu et al. 2021,
+2023); the dual graph construction, TemporalMP, staged ex-
+change, and branch-specific pair proposal and relation pre-
+diction constitute In4Graph. Dynamic frames are always re-
+tained. During streaming inference, temporal operators use
+only current and past frames, and the global graph uses
+current or cached observations. Sec. 4.4 describes training.
+Given a stream of 3D observations {Ot}T
+t=1, the task outputs
+(i) a final global graph of object classes and relations and (ii)
+frame-wise temporal relation masks for human–object pairs,
+evaluated against event intervals by temporal IoU (tIoU).
+Node and edge features are hb
+i,t and eb
+ij,t for b ∈{G, T}.
+4.1
+Persistent Cached Neighborhood and
+Branch-Specific Graphs
+Persistent object identities support two graph views from the
+same stream: a broad global graph for final-state relation
+prediction and a motion-focused temporal graph for frame-
+wise temporal relation prediction. Unlike a visibility-limited
+neighbor graph, it caches the last observed geometry and
+descriptor of each identity, allowing a previously seen object
+to remain a relation endpoint after it leaves the view. Entity
+association and visibility-history encoding follow MonoSSG
+(Wu et al. 2023); simulator identities provide correspondence
+in our controlled experiments (Sec. 5.1). For each visible
+object, we construct an axis-aligned bounding box (AABB)
+from its 3D points Pi,t and enlarge it by rrec:
+Brec
+i,t = Expand
+ AABB(Pi,t), rrec
+
+.
+(1)
+The box and descriptor are cached by identity; an absent ob-
+ject retains its last observed evidence rather than an imputed
+feature. Two cached objects are geometric neighbors when
+their expanded boxes overlap:
+At =
+
+{i, j} : i̸ = j, ¯Bi,t ∩¯Bj,t̸ = ∅
+	
+,
+(2)
+where ¯Bi,t is the current or last-seen box, and Nt(i) denotes
+the one-hop neighbors of i. Overlap supplies candidates,
+not semantic evidence, avoiding all-pairs enumeration but
+excluding objects that never come into proximity.
+Every currently visible object acts as a global anchor. The
+global node and directed-pair sets are
+VG
+t = Vvis
+t
+∪
+[
+i∈Vvis
+t
+Nt(i),
+(3)
+PG
+t = Dir
+ {{i, j} ∈At : i, j ∈VG
+t }
+
+,
+(4)
+where Dir(·) converts each undirected overlap into valid di-
+rected subject–object candidates.
+Let di,t be a binary motion indicator specifying whether
+object i is moving at frame t; we call this signal dynamic-
+ity. It contains neither predicate labels nor annotated event
+intervals. It activates temporal candidate construction and re-
+sets accumulated global pair and relation scores when either
+endpoint moves (19). Dynamic anchors and temporal nodes
+are
+Dt = {i ∈Vvis
+t
+: di,t = 1},
+(5)
+VT
+t = Dt ∪
+[
+i∈Dt
+Nt(i) ⊆VG
+t .
+(6)
+The temporal branch keeps directed human–object overlap
+pairs incident to a dynamic anchor:
+PT
+t =
+
+(c, j) ∈Dir(At) : c, j ∈VT
+t ,
+c ∈Vhum, {c, j} ∩Dt̸ = ∅
+	
+.
+(7)
+Human identity for candidate construction (c ∈Vhum) is
+supplied by the pose pipeline but is not passed to ObjHead,
+which classifies every node over the full object vocabulary. If
+Dt is empty, the temporal branch is bypassed for that frame.
+4.2
+Asymmetric Bidirectional Information
+Exchange
+Both branches use feature-wise neighbor-attention message
+passing. The global branch first produces contextualized
+node and edge features hG
+i,t and eG
+ij,t over PG
+t . These features
+provide persistent spatial context to the temporal branch and
+form the base representation for final global prediction.
+For each human c, we adapt CoS-TR (Hedegaard, Hei-
+dari, and Iosifidis 2023) into a causal frame-level encoder
+
+
+Input Sequence
+Incremental 3D
+Reconstruction
+2D Entity Prediction
+& Human Detection
+Entity Association & Neighbor Search
+      Persistent
+cached neighbors
+Skeleton stream
+Temporal scene graph branch
+Global scene graph branch
+Visibility-Masked 3D Skeleton
+Temporal Initial Graph
+Global Initial Graph
+Main head
+Auxiliary head
+Feature encoder
+4D Scene Graph 
+Mouse
+mat
+closeby
+Door
+jamb
+Cup
+on
+on
+grab
+Skel
+Enc.
+SkelHead
+Power
+socket
+closeby
+Mouse
+Monitor
+Human
+closeby
+on
+①
+chair
+Pen
+Desk
+Spatial MP
+Temporal MP
+Node
+Enc.
+Temporal
+RelHead
+t
+Pair TCN
+Top-N pairs
+C
+Edge
+Enc.
+③
+ObjHead
+Node
+Enc.
+Global
+RelHead
+②-⑵
+Top-N pairs
+Edge
+Enc.
+C
+Global
+PairHead
+<Feature Injection>
+Static node
+Residual addition
+① Skeleton → Human node
+Dynamic node
+Concatenation
+C
+②-⑴ Global node → Temporal node
+②-⑵ Global edge → Temporal edge
+Inference-only
+Occluded node
+③ Temporal node → Global node
+facing
+Wall
+phone
+facing
+key
+board
+closeby
+on
+MP : Message Passing
+TCN: Temporal Convolutional Network
+Temporal
+PairHead
+②-⑴
+Spatial MP
+Figure 3: Technical overview of In4Graph. A persistent cached neighborhood feeds separate global and temporal branches.
+Global node context is injected before temporal spatial reasoning, global edge context before causal TemporalMP, and the latest
+refined temporal object feature returns to the global branch. The skeleton stream supplies visible human-motion cues.
+zS
+c,t = fS(P S
+c,t−R+1:t), where P S is the visibility-masked
+3D skeleton and R is its past-only receptive field. We re-
+move sequence-level pooling, use continual inference, and
+train the encoder jointly with In4Graph.
+Before frame-wise temporal message passing, each OID-
+matched non-human node receives the global feature of the
+same object, while the human node receives its skeleton
+embedding. Let Iobj
+i
+= 1 when i is a non-human temporal
+node with a matching global OID. We form
+¯hT,0
+i,t = hT,0
+i,t + Iobj
+i
+αV
+G→T W V
+G→T hG
+i,t
++ ⊮[i is a human]WS→T zS
+c(i),t,
+(8)
+where c(i) denotes the skeleton track associated with hu-
+man node i. Node context is injected before the spatial GNN
+so that persistent object appearance and neighborhood in-
+formation can influence within-frame interaction reasoning,
+whereas the human receives motion information from the
+skeleton stream rather than a copied global class cue.
+After frame-wise spatial reasoning, each OID-matched
+temporal edge receives the corresponding global edge fea-
+ture:
+¯eT
+ij,t = eT
+ij,t + αE
+G→T W E
+G→T eG
+ij,t.
+(9)
+This injection occurs after within-frame spatial reasoning but
+before the temporal stage. The different timing lets global
+node context affect spatial message passing, while global
+edge context conditions how the resulting pair representation
+evolves over time.
+Temporal-to-global exchange refines only non-human
+global node features; the human node and global edge fea-
+tures remain unchanged. We omit the terminal time index on
+global readout features for clarity. For each object i /∈Vhum,
+let t⋆
+i = max{τ : i ∈VT
+τ } denote the latest frame with
+an available refined temporal representation. We update the
+corresponding global node as
+˜hG
+i = hG
+i + αV
+T →GW V
+T →GhT
+i,t⋆
+i .
+(10)
+Nodes without an available temporal state retain their original
+features. ObjHead uses ˜hG
+i , and Global RelHead combines
+the updated endpoint features with the original global edge
+feature eG
+ij. Global PairHead continues to use pre-injection
+global features. The three α terms are independent learnable
+scalar coefficients initialized to 1.0.
+4.3
+Branch-Specific Pair Proposal and Relation
+Prediction
+The neighbor graph may contain many pairs without a se-
+mantic relation, so each branch uses a binary PairHead sep-
+arate from its predicate classifier. Following MonoSSG’s
+candidate-sampling strategy (Wu et al. 2023), training re-
+tains all GT-positive geometric pairs and randomly samples
+negatives up to the branch budget Nb; PairHead and RelHead
+losses are jointly optimized on this set. At inference, all geo-
+metric candidates are scored and the top-Nb pairs are passed
+to the corresponding RelHead. Pair and relation scores are
+not fused.
+Global pair proposal.
+For a directed global pair (i, j),
+xG
+ij,t = [eG
+ij,t; hG
+i,t; hG
+j,t],
+sG
+ij,t = σ
+ (wG)⊤xG
+ij,t + bG
+
+.
+(11)
+
+
+The target is positive when the pair has at least one global
+predicate. At inference, the pair probability is accumulated
+sequentially using the same movement-reset running average
+as global predicate probabilities (19).
+Temporal pair proposal.
+The temporal backbone consists
+of a frame-wise spatial GNN followed by TemporalMP, a
+causal temporal convolution. Temporal PairHead combines
+each pair’s node and edge features with the context of its
+associated human. Let c denote that human, and define
+uij,t = WshT
+i,t + WohT
+j,t, ct = WchT
+c,t, and aij,t = WeeT
+ij,t.
+We concatenate these terms with their element-wise product
+and difference:
+zij,t = [uij,t; ct; aij,t; uij,t ⊙ct; uij,t −ct].
+(12)
+The resulting feature gates and refines the pair representation:
+fij,t = uij,t + σ(MLPg(zij,t)) ⊙ct + MLPp(zij,t). (13)
+The gate controls how much human context enters the
+pair feature, while the second MLP contributes an unre-
+stricted residual correction. TemporalMP then processes
+the sequence fij,1:t causally. Let ˜fij,t be its output; then
+sT
+ij,t = σ(w⊤
+T ˜fij,t + bT ). Temporal RelHead operates on the
+corresponding temporally refined representation.
+Let ¯sG
+ij,t denote the global pair score updated by (19). The
+temporal branch instead pools its frame-wise pair probability
+by a running maximum,
+ˆsT
+ij,t = max{ˆsT
+ij,t−1, sT
+ij,t},
+(14)
+with ˆsT
+ij,0 = 0, so a pair’s scan-level score reflects its most
+confident frame rather than being diluted by long inactive
+portions of the sequence. Frame-level inference selects
+bPG
+t = TopN(PG
+t , ¯sG
+t ; NG),
+bPT
+t = TopN(PT
+t , sT
+t ; NT ).
+(15)
+Scan-level output uses ¯sG
+ij,Tend and ˆsT
+ij,Tend. Within the se-
+lected pairs, predictions are ranked by relation score rather
+than pair score (Sec. 5.1). Global RelHead outputs indepen-
+dent sigmoid probabilities, accumulated by the movement-
+reset rule. Temporal RelHead uses a softmax over temporal
+predicates and none; each predicate’s scan-level score is the
+running maximum over frames at which it is the softmax
+winner:
+ˆrT
+ijr,t = max
+n
+ˆrT
+ijr,t−1, ⊮[r = Ωij,t]pT
+ij,t,r
+o
+,
+(16)
+where Ωij,t = arg maxr′∈RT ∪{∅} pT
+ij,t,r′ and ˆrT
+ijr,0 = 0.
+4.4
+Training and Streaming Inference
+Training.
+The branches are optimized jointly rather than
+alternately. Following SceneGraphFusion (Wu et al. 2021),
+each sample pairs frame-wise temporal graphs with an edge-
+dropped full-scene subgraph. This avoids replaying obser-
+vation prefixes but is not prefix-causal and may include ob-
+jects observed later; no future temporal features or labels
+are used. Streaming inference uses only current or cached
+past evidence, so our causality claim is limited to inference.
+Prefix-aligned joint training remains future work.
+A forward pass encodes the global graph once, injects
+OID-matched global features into the temporal branch, ap-
+plies the frame-wise spatial GNN and causal TemporalMP,
+and injects each object’s latest refined temporal state back
+into its global node. This gives the acyclic computation
+G0 →T(G0) →Gfinal(G0, T) rather than an iterative
+feedback loop. All heads are evaluated in the same pass,
+their losses are summed, and one backward pass is applied.
+Because neither exchange uses stop-gradient, temporal rela-
+tion, pair, and span losses update the global encoder through
+G →T, while global node and relation losses update the
+temporal encoder and refiner through node-side T →G.
+Global node, pair, and relation losses use scene-level tar-
+gets, whereas temporal relation and pair losses use frame-
+wise targets. We optimize
+L =
+X
+k∈K
+λkLk,
+K = {node, gr, gp, tr, span, tp, skel}.
+(17)
+The λk
+weight the losses; gr/gp and tr/tp denote
+global/temporal relation and pair objectives. Node classifi-
+cation, temporal relation prediction, and SkelHead use cross
+entropy; global relations and both pair heads use binary cross
+entropy. Because Virtual4DSG has at most one active pair–
+predicate per human and frame, a training-only SkelHead
+predicts that predicate or none. Its logits contribute only
+Lskel and are not fed back to the graph.
+To encourage correct temporal support without a boundary
+head, we apply a soft temporal-IoU loss. For the ground-truth
+predicate of a supervised pair, let pt be its softmax probability
+and mt ∈{0, 1} its activity mask:
+Lspan = 1 −
+P
+t ptmt
+P
+t mt + P
+t pt(1 −mt) + ϵ.
+(18)
+Global score aggregation.
+At inference, global pair and
+predicate probabilities are updated sequentially. Let qij,t be
+the current post-sigmoid probability, ¯qij,t its accumulated
+value, and nij,t the number of valid observations since the
+last reset. Let Inew
+ij,t = 1 when pair (i, j) receives its first valid
+score at frame t, and let ρij,t = Inew
+ij,t ∨di,t ∨dj,t. Then
+¯qij,t =
+
+
+
+qij,t,
+ρij,t = 1,
+nij,t−1¯qij,t−1 + qij,t
+nij,t−1 + 1
+,
+ρij,t = 0.
+(19)
+The counter resets to 1 on initialization or motion and in-
+crements otherwise. This preserves evidence for unchanged
+global relations while discarding scores accumulated before
+either endpoint moves; skipped frames leave ¯qij,t unchanged.
+Temporal readout.
+For each selected pair, the frame-
+wise prediction ˆyT
+ij,t = arg maxr∈RT ∪{∅} pT
+ij,t,r defines
+ˆmijr,t = ⊮[ˆyT
+ij,t = r]. A pair not selected at a frame is inac-
+tive. In4Graph therefore produces frame-wise activity masks
+rather than directly regressing event boundaries; Sec. 5.1
+describes their tIoU-based temporal-support evaluation.
+
+
+(a) Global-state scene graph prediction
+Method
+GP
+Pair-level R/mR
+Scan-level R/mR
+@1
+@3
+@100
+@200
+Global 3D SGG
+SGFN
+22.0 10.9/14.3 12.2/17.9 14.8/17.6 15.5/34.2
+MonoSSG
+22.0 11.4/30.7 12.4/33.1 15.5/32.7 16.2/35.7
+Temporal 4D SGG
+PSG4DFormer
+72.5 39.2/38.6 52.8/51.1 13.0/5.1 21.1/10.6
+MACL†
+45.8 21.9/18.6 30.7/29.1
+4.7/1.7
+9.0/6.7
+Global-Temporal 4D SGG
+In4Graph (ours)
+57.0 38.0/42.0 48.0/52.0 20.4/27.0 24.7/45.7
+(b) Temporal-event scene graph prediction
+Method
+TP
+Pair-level R/mR
+Scan-level R/mR
+@1
+@3
+@10
+@20
+Global 3D SGG
+SGFN
+1.2
+0.0/0.0
+0.0/0.0
+0.0/0.0
+0.0/0.0
+MonoSSG
+1.2
+0.5/0.7
+0.9/1.5
+0.5/0.7
+0.5/0.7
+Temporal 4D SGG
+PSG4DFormer
+92.2 16.4/9.4 20.6/11.8 16.8/9.1
+16.8/9.1
+MACL†
+9.3
+3.7/2.7
+5.6/6.5
+0.9/0.4
+0.9/0.4
+Global-Temporal 4D SGG
+In4Graph (ours)
+97.2 30.8/22.7 39.3/32.0 34.1/29.1 34.6/29.9
+Table 2: Main results on Virtual4DSG for (a) global-state and (b) temporal-event scene graph prediction. R/mR evaluate
+complete subject–predicate–object triplets. GP and TP denote pair recall at NG = 512 and NT = 32; temporal matches
+additionally require tIoU > 0.5. Best and second-best fully comparable results are bold and underlined. MACL† uses the
+released implementation’s first-32-frame training setting; see Sec. 5.1. All values are percentages.
+5
+Experiments
+5.1
+Experimental Setup
+Dataset.
+All experiments use the scene-disjoint Vir-
+tual4DSG splits described in Sec. 3. The supplementary
+material describes additional implementation and dataset-
+generation details.
+Controlled inputs.
+We segment each reconstruction into
+per-object point clouds using simulator instance IDs, which
+also provide cross-frame correspondence. Every method re-
+ceives the same regions and identities and must predict ob-
+ject classes and relations, so the shared correspondence input
+does not determine the evaluated triplets. In4Graph addition-
+ally uses a binary object-motion label, simulator 3D skeletons
+masked by the visible human region, and human identity only
+for temporal candidate construction. Human identity is not
+supplied to ObjHead, and masking prevents access to unoc-
+cluded body motion when the person is only partially visible.
+The motion label contains neither predicates nor event inter-
+vals; it activates temporal candidates and resets global score
+aggregation when an endpoint moves. These inputs reduce
+confounding from upstream perception errors and enable
+controlled evaluation of global–temporal relation reasoning.
+Tasks and metrics.
+Global predictions are evaluated
+against final-state triplets (subject, predicate, object), and
+temporal predictions against event triplets with start and end
+frames. In4Graph outputs frame-wise activity masks; base-
+line outputs are converted to the same representation as de-
+scribed below. A relation remains evaluable during occlusion
+provided that each endpoint has been observed previously;
+current co-visibility is not required, so difficult annotations
+are not silently excluded.
+A common evaluator reports R@K and mR@K at pair
+and scan levels. Pair scores select the top-N directed pairs;
+relation scores rank predicates within each pair and triplets
+across the scene. The two scores are never multiplied. A
+match requires the subject and object identities and predicted
+classes, together with the predicate, to agree with ground
+truth. Temporal matches additionally require tIoU > 0.5
+between predicted and GT masks. Global Pair Recall (GP)
+and Temporal Pair Recall (TP) evaluate pair selection before
+predicate classification. Pair-level cutoffs are K ∈{1, 3};
+scan-level cutoffs are K ∈{100, 200} for global and K ∈
+{10, 20} for temporal outputs.
+Baselinesand taskadaptation.
+WecompareSceneGraph-
+Fusion (SGFN) and MonoSSG (Wu et al. 2021, 2023) with
+PSG4DFormer (Yang et al. 2023) and MACL (Nguyen et al.
+2025). MACL† follows the released implementation, which
+trains on the first 32 frames. Its low TP may reflect lim-
+ited coverage of sequences averaging 257 frames, although
+this cause is not isolated. Longer inputs exceeded memory,
+and sliding windows require non-native post-pooling aggre-
+gation; we therefore report it as a diagnostic rather than a
+definitive full-sequence estimate.
+For the 3D baselines, we sample one frame from each event
+interval and insert that scene configuration while retaining
+the original relation annotations. For the 4D baselines, each
+final-state relation is expanded into frame-level supervision:
+relations unaffected by an interaction span the full sequence,
+whereas an interaction-induced final state begins at the end of
+that interaction and continues to the final frame. This supplies
+the span-based models with supervision in their native tem-
+poral format without treating the event itself as a persistent
+state. For the adapted baselines, final global node and edge
+probabilities are averaged over all observations. A global
+relation score is the mean over frames in which its pair is ob-
+served, without using predicted temporal spans. For temporal
+output, each pair’s relation probabilities are cumulatively av-
+eraged through the current frame, and the argmax over tem-
+poral predicates plus none defines the activity mask. Multiple
+spans for the same pair–predicate are unioned, and duplicate
+candidate scores retain their maximum. PSG4DFormer’s pair
+score is used for proposal ranking and its relation score for
+triplet ranking, matching In4Graph’s two-stage evaluation.
+Additional native-task results are reported in the supplemen-
+tary material.
+
+
+Method
+Full
+Limited
+TP
+R/mR@10
+TP
+R/mR@10
+Global 3D SGG
+SGFN
+1.6
+0.0/0.0
+0.8
+0.0/0.0
+MonoSSG
+1.6
+0.9/3.7
+0.8
+0.0/0.0
+Temporal 4D SGG
+PSG4DFormer
+94.0
+24.3/12.9
+89.5
+8.1/5.6
+MACL†
+7.6
+0.9/0.3
+12.0
+1.0/0.4
+Global-Temporal 4D SGG
+In4Graph (ours)
+100.0
+43.5/32.7
+93.0
+23.2/25.9
+Table 3: Temporal-event prediction under full and limited ob-
+servation. TP is pair recall at NT = 32; R/mR@10 requires
+tIoU > 0.5. MACL† uses the setting described in Sec. 5.1.
+All values are percentages.
+Fair comparison.
+Every method is limited to 512 global
+and 32 temporal candidate pairs because recall can increase
+simply by retaining more pairs. The 3D baselines lack a
+learned pair selector, so their neighborhood candidates are
+ranked by geometric proximity. In4Graph and the 4D base-
+lines use trained proposal scores. Top-N selection is applied
+only at inference.
+5.2
+Main Results
+Table 2 compares global-state and temporal-event predic-
+tion. On the global task, In4Graph achieves the highest scan-
+level R at both budgets: 20.4 at @100 and 24.7 at @200,
+improving the strongest baselines by 4.9 and 3.6 points, re-
+spectively. PSG4DFormer obtains the highest GP and pair-
+level R, whereas In4Graph obtains the highest pair-level
+mR. MonoSSG remains higher at scan-level mR@100 (32.7
+vs. 27.0), but In4Graph leads at mR@200 (45.7 vs. 35.7).
+PSG4DFormer reaches higher GP (72.5 vs. 57.0) but much
+lower scan-level R/mR@200 (21.1/10.6), showing that pair
+coverage alone does not determine the final triplet result.
+On the temporal task, the same In4Graph model out-
+performs PSG4DFormer in TP (97.2 vs. 92.2), pair-level
+R/mR, and scan-level R/mR, reaching 34.1/29.1 at @10 and
+34.6/29.9 at @20. Its R@10 and mR@10 gains over the
+strongest fully comparable baseline are 17.3 and 20.0 points,
+respectively. The adapted 3D baselines have little temporal
+pair coverage under the tIoU > 0.5 criterion. MACL† is
+reported as a diagnostic result from the released implemen-
+tation and is excluded from strongest-baseline comparisons.
+Qualitative comparisons and representative failure cases
+are provided in the supplementary material.
+5.3
+Analysis and Ablation
+Limited observation.
+A sequence is labeled limited-
+observation when the target object is judged to be at least
+90% occluded in at least one-third of the annotated event in-
+terval; otherwise it is full-observation. One annotator labeled
+all 107 test sequences, a second checked every assignment,
+and disagreements were resolved by discussion, yielding 64
+full and 43 limited sequences.
+Variant
+Obj Acc. (VT )
+Global
+R/mR@100
+Temporal
+R/mR@10
+None
+75.4
+17.9/25.3
+30.4/24.6
+G→T
+73.2
+17.0/24.0
+27.6/22.0
+T →G
+77.8
+18.7/29.7
+33.6/26.7
+Both w/o skel.∗
+80.4
+19.6/28.7
+36.9/31.4
+Both
+81.3
+20.4/27.0
+34.1/29.1
+Table 4: Feature-exchange and skeleton ablations. The ex-
+change variants use the same skeleton stream. ∗Both w/o
+skel. removes only skeleton injection from the bidirectional
+model, isolating its contribution within that configuration.
+Obj Acc. (VT ) is classification accuracy over nodes belong-
+ing to the temporal membership set, including dynamic an-
+chors and their neighbors. All values are percentages.
+Under limited observation, In4Graph retains higher ab-
+solute TP than PSG4DFormer (93.0 vs. 89.5) and higher
+scan-level R/mR@10 (23.2/25.9 vs. 8.1/5.6). From full to
+limited observation, its R/mR drops by 20.3/6.8 points, com-
+pared with 16.2/7.3 for PSG4DFormer, while TP drops by 7.0
+versus 4.5. Thus, In4Graph does not degrade less on every
+metric, but it maintains substantially stronger absolute triplet
+performance. This is consistent with cached last-seen context
+being useful under partial visibility, although the compari-
+son does not isolate that mechanism or cover never-observed
+objects.
+Cross-branch and skeleton ablations.
+Table 4 compares
+independent, one-way, and bidirectional exchange. T →G
+improves all metrics over no exchange, whereas G →T
+alone does not. Among the exchange variants, bidirectional
+exchange gives the highest Obj Acc., global R, and tempo-
+ral R/mR; T →G alone attains the highest global mR@100
+(29.7 vs. 27.0). Within the bidirectional model, removing
+skeleton injection slightly lowers Obj Acc. and global R
+(80.4 and 19.6) but raises global mR to 28.7 and temporal
+R/mR to 36.9/31.4. Thus, bidirectional exchange provides
+the strongest R across both tasks among exchange variants,
+while skeleton injection has a metric-dependent effect.
+6
+Conclusion
+We introduced In4Graph, a dual-branch global–temporal
+model, and Virtual4DSG, with separate final-state global
+and temporal-event targets and a limited-observation split.
+One model improves global scan-level R@100 by 4.9 points
+and temporal R@10 by 17.3 points. Bidirectional exchange
+improves R across both tasks over independent branches,
+but one-way exchange and skeleton cues are not uniformly
+beneficial; the results support global–temporal interaction
+without establishing it as the only valid decomposition.
+Limitations include final-state-only global supervision,
+non-prefix-aligned training, and simulator-derived object
+correspondence, motion labels, visibility-masked skeletons,
+and human identity for temporal candidates. Future work
+will study prefix-aligned training, learned perception, and
+real RGB-D data.
+
+
+References
+Armeni, I.; He, Z.-Y.; Gwak, J.; Zamir, A. R.; Fischer, M.;
+Malik, J.; and Savarese, S. 2019. 3D Scene Graph: A Struc-
+ture for Unified Semantics, 3D Space, and Camera. In Pro-
+ceedings of the IEEE/CVF International Conference on Com-
+puter Vision, 5664–5673.
+Cong, Y.; Liao, W.; Ackermann, H.; Rosenhahn, B.; and
+Yang, M. Y. 2021. Spatial-Temporal Transformer for Dy-
+namic Scene Graph Generation.
+In Proceedings of the
+IEEE/CVF International Conference on Computer Vision,
+16372–16382.
+Gu, Q.; Kuwajerwala, A.; Morin, S.; Jatavallabhula, K. M.;
+Sen, B.; Agarwal, A.; Rivera, C.; Paul, W.; Ellis, K.; Chel-
+lappa, R.; Gan, C.; de Melo, C. M.; Tenenbaum, J. B.; Tor-
+ralba, A.; Shkurti, F.; and Paull, L. 2024. ConceptGraphs:
+Open-Vocabulary 3D Scene Graphs for Perception and Plan-
+ning. In 2024 IEEE International Conference on Robotics
+and Automation, 5021–5028.
+Hedegaard, L.; Heidari, N.; and Iosifidis, A. 2023. Continual
+Spatio-Temporal Graph Convolutional Networks.
+Pattern
+Recognition, 140: 109528.
+Hughes, N.; Chang, Y.; and Carlone, L. 2022. Hydra: A
+Real-Time Spatial Perception System for 3D Scene Graph
+Construction and Optimization. In Robotics: Science and
+Systems.
+Ji, J.; Krishna, R.; Fei-Fei, L.; and Niebles, J. C. 2020. Action
+Genome: Actions as Compositions of Spatio-Temporal Scene
+Graphs. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 10236–
+10247.
+Kim, U.-H.; Park, J.-M.; Song, T.-J.; and Kim, J.-H. 2020.
+3-D Scene Graph: A Sparse and Semantic Representation of
+Physical Environments for Intelligent Agents. IEEE Trans-
+actions on Cybernetics, 50(12): 4921–4933.
+Koch, S.; Vaskevicius, N.; Colosi, M.; Hermosilla, P.; and
+Ropinski, T. 2024. Open3DSG: Open-Vocabulary 3D Scene
+Graphs from Point Clouds with Queryable Objects and Open-
+Set Relationships. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition.
+Krishna, R.; Zhu, Y.; Groth, O.; Johnson, J.; Hata, K.;
+Kravitz, J.; Chen, S.; Kalantidis, Y.; Li, L.-J.; Shamma, D. A.;
+Bernstein, M. S.; and Fei-Fei, L. 2017. Visual Genome: Con-
+necting Language and Vision Using Crowdsourced Dense
+Image Annotations. International Journal of Computer Vi-
+sion, 123(1): 32–73.
+Liu, C.; Jin, Y.; Xu, K.; Gong, G.; and Mu, Y. 2020. Beyond
+Short-Term Snippet: Video Relation Detection with Spatio-
+Temporal Global Context. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+10840–10849.
+Nguyen, P.; Verdoja, F.; and Kyrki, V. 2026.
+Event-
+Grounding Graph: Unified Spatio-Temporal Scene Graph
+from Robotic Observations. IEEE Robotics and Automation
+Letters, 11(5): 5286–5293.
+Nguyen, T. T.; Wu, X.; Bin, Y.; Nguyen, C.-D. T.; Ng, S.-K.;
+and Luu, A. T. 2025. Motion-aware Contrastive Learning for
+Temporal Panoptic Scene Graph Generation. Proceedings of
+the AAAI Conference on Artificial Intelligence, 39(6): 6218–
+6226.
+Özsoy, E.; Örnek, E. P.; Eck, U.; Czempiel, T.; Tombari, F.;
+and Navab, N. 2022. 4D-OR: Semantic Scene Graphs for
+OR Domain Modeling. In Medical Image Computing and
+Computer Assisted Intervention, 475–485.
+Peddi, R.; Saurabh; Shanmugam, S.; Pallapothula, L.; Xi-
+ang, Y.; Singla, P.; and Gogate, V. 2026. Towards Spatio-
+Temporal World Scene Graph Generation from Monocular
+Videos. arXiv preprint arXiv:2603.13185.
+Puig, X.; Ra, K.; Boben, M.; Li, J.; Wang, T.; Fidler, S.; and
+Torralba, A. 2018. VirtualHome: Simulating Household Ac-
+tivities via Programs. In Proceedings of the IEEE Conference
+on Computer Vision and Pattern Recognition, 8494–8502.
+Qiu, Y.; Nagasaki, Y.; Hara, K.; Kataoka, H.; Suzuki, R.;
+Iwata, K.; and Satoh, Y. 2023. VirtualHome Action Genome:
+A Simulated Spatio-Temporal Scene Graph Dataset with
+Consistent Relationship Labels.
+In Proceedings of the
+IEEE/CVF Winter Conference on Applications of Computer
+Vision (WACV), 3351–3360.
+Rana, K.; Haviland, J.; Garg, S.; Abou-Chakra, J.; Reid,
+I.; and Suenderhauf, N. 2023. SayPlan: Grounding Large
+Language Models Using 3D Scene Graphs for Scalable Robot
+Task Planning. In Proceedings of the 7th Conference on
+Robot Learning, volume 229 of Proceedings of Machine
+Learning Research, 23–72. PMLR.
+Rosinol, A.; Gupta, A.; Abate, M.; Shi, J.; and Carlone,
+L. 2020. 3D Dynamic Scene Graphs: Actionable Spatial
+Perception with Places, Objects, and Humans. In Robotics:
+Science and Systems.
+Schmid, L.; Abate, M.; Chang, Y.; and Carlone, L. 2024.
+Khronos: A Unified Approach for Spatio-Temporal Metric-
+Semantic SLAM in Dynamic Environments. In Robotics:
+Science and Systems.
+Shang, X.; Di, D.; Xiao, J.; Cao, Y.; Yang, X.; and Chua, T.-S.
+2019. Annotating Objects and Relations in User-Generated
+Videos. In Proceedings of the 2019 International Conference
+on Multimedia Retrieval, 279–287.
+Shang, X.; Ren, T.; Guo, J.; Zhang, H.; and Chua, T.-S. 2017.
+Video Visual Relation Detection. In Proceedings of the 25th
+ACM International Conference on Multimedia, 1300–1308.
+Tang, K.; Niu, Y.; Huang, J.; Shi, J.; and Zhang, H. 2020.
+Unbiased Scene Graph Generation from Biased Training.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 3716–3725.
+Tang, K.; Zhang, H.; Wu, B.; Luo, W.; and Liu, W. 2019.
+Learning to Compose Dynamic Tree Structures for Visual
+Contexts. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 6619–6628.
+Wald, J.; Dhamo, H.; Navab, N.; and Tombari, F. 2020.
+Learning 3D Semantic Scene Graphs from 3D Indoor Re-
+constructions. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, 3961–3970.
+Wang, G.; Li, Z.; Chen, Q.; and Liu, Y. 2024. OED: Towards
+One-Stage End-to-End Dynamic Scene Graph Generation.
+
+
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 27938–27947.
+Wang, Z.; Cheng, B.; Zhao, L.; Xu, D.; Tang, Y.; and Sheng,
+L. 2023.
+VL-SAT: Visual-Linguistic Semantics Assisted
+Training for 3D Semantic Scene Graph Prediction in Point
+Cloud.
+In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition.
+Werby, A.; Huang, C.; Büchner, M.; Valada, A.; and Burgard,
+W. 2024. Hierarchical Open-Vocabulary 3D Scene Graphs
+for Language-Grounded Robot Navigation. In Robotics: Sci-
+ence and Systems.
+Wu, S.; Fei, H.; Yang, J.; Li, X.; Li, J.; Zhang, H.; and Chua,
+T.-s. 2025. Learning 4D Panoptic Scene Graph Generation
+from Rich 2D Visual Scene. In Proceedings of the IEEE/CVF
+Conference on Computer Vision and Pattern Recognition,
+24539–24549.
+Wu, S.-C.; Tateno, K.; Navab, N.; and Tombari, F. 2023.
+Incremental 3D Semantic Scene Graph Prediction from RGB
+Sequences. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 5064–5074.
+Wu, S.-C.; Wald, J.; Tateno, K.; Navab, N.; and Tombari,
+F. 2021. SceneGraphFusion: Incremental 3D Scene Graph
+Prediction from RGB-D Sequences. In Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, 7515–7525.
+Xu, D.; Zhu, Y.; Choy, C. B.; and Fei-Fei, L. 2017. Scene
+Graph Generation by Iterative Message Passing. In Proceed-
+ings of the IEEE Conference on Computer Vision and Pattern
+Recognition, 5410–5419.
+Yang, J.; Cen, J.; Peng, W.; Liu, S.; Hong, F.; Li, X.; Zhou,
+K.; Chen, Q.; and Liu, Z. 2023. 4D Panoptic Scene Graph
+Generation. In Advances in Neural Information Processing
+Systems, volume 36.
+Yang, J.; Lu, J.; Lee, S.; Batra, D.; and Parikh, D. 2018.
+Graph R-CNN for Scene Graph Generation. In Proceedings
+of the European Conference on Computer Vision, 670–685.
+Zellers, R.; Yatskar, M.; Thomson, S.; and Choi, Y. 2018.
+Neural Motifs: Scene Graph Parsing with Global Context.
+In Proceedings of the IEEE Conference on Computer Vision
+and Pattern Recognition, 5831–5840.
+Zhang, C.; Yu, J.; Song, Y.; and Cai, W. 2021. Exploiting
+Edge-Oriented Reasoning for 3D Point-Based Scene Graph
+Analysis. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, 9705–9715.
+Zheng, S.; Chen, S.; and Jin, Q. 2022. VRDFormer: End-
+to-End Video Visual Relation Detection with Transformers.
+In Proceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, 18836–18846.
