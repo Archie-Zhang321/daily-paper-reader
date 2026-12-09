@@ -1,0 +1,54 @@
+{
+  "label": "2026-11-30 ~ 2026-12-09",
+  "date": "2026-11-30 ~ 2026-12-09",
+  "generated_at": "2026-12-09T09:41:38",
+  "count": 3,
+  "papers": [
+    {
+      "paper_id": "20261130-20261209/2612.07312v1-geometry-guided-relational-reasoning-for-open-vocabulary-scene-graph-generation",
+      "section": "quick",
+      "title_en": "Geometry-Guided Relational Reasoning for Open-Vocabulary Scene Graph Generation",
+      "authors": "Lukas Arzoumanidis, Jannik Matijevic, Youness Dehbi",
+      "date": "2026-12-04",
+      "pdf": "https://arxiv.org/pdf/2612.07312v1",
+      "score": "6.0",
+      "evidence": "几何引导关系推理的开放词汇场景图生成",
+      "tldr": "场景图生成通常依赖任务特定标注，导致模型在新词汇与新领域泛化差。作者提出无需任务训练的开放词汇方法，用多模态大模型识别物体类别，视觉基础模型分割，再以几何引导的关系推理和逻辑推导确定节点与关系。实验表明该方法在超出训练词汇和约定时仍能生成合理场景图。该工作为可迁移的结构化场景图表示提供了新范式。",
+      "tags": "query:csp",
+      "abstract_en": "Scene graph generation (SGG), the task of representing an image as a graph of objects and their pairwise relationships, is dominated by models that are trained or fine-tuned on task-specific annotations. Such models generalize poorly beyond the vocabulary and the conventions of their training data, which limits their use in new domains. We present an approach for open-vocabulary SGG that needs no task specific training. It combines frozen foundation models with explicit geometry-guided relational reasoning and logical derivation. A multimodal large language model (MLLM) first identifies visible thing and stuff categories, which a vision foundation model segments and deterministic rules canonicalize into disjoint scene nodes. To guide single-pass relational inference, the approach pairs Set-of-Mark prompting with image-plane geometry, suggesting pairs from pixel-level contact and size-relative gaps. Finally, deterministic graph assembly retains one predicate per ordered pair and applies answer set programming for symmetry closure. We evaluate on the full PSG test split in both PredCls and SGDet using open-weight and commercial MLLMs, and on a VG150 subset in SGDet with open-weight MLLMs. With GPT-6.1 Sol, we achieve 27.8 R@100 and 26.0 mR@100 in SGDet on PSG. This exceeds the best previous training-free results by 12.1 and 8.6 points and establishes a new state of the art for approaches that require no task-specific training, while even outperforming two recent approaches that fine-tune MLLMs on scene graphs.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "paper_id": "20261130-20261209/2612.09378v1-robo3dsg-benchmarking-spatial-understanding-in-vision-language-action-models",
+      "section": "quick",
+      "title_en": "Robo3DSG: Benchmarking Spatial Understanding in Vision-Language-Action Models",
+      "authors": "Huy Hoang Nguyen, Truong Thanh Nguyen, Doanh Le Thien, Pham Tri Quang, Daniel Sonntag, Minh Nhat Vu, Duy Minh Ho Nguyen, Vien Anh Ngo, Ngan Le",
+      "date": "2026-12-06",
+      "pdf": "https://arxiv.org/pdf/2612.09378v1",
+      "score": "6.0",
+      "evidence": "衡量机器人空间理解的三维场景图基准",
+      "tldr": "针对现有基准只看任务是否完成、无法区分物体选择错误与关系达成错误的问题，本文提出Robo3DSG，一个机器人三维场景图数据集与基准。它包含3.8万条演示、覆盖400个关系单元，并按视觉与空间等维度组合出四级评测。该基准在关系层面揭示视觉语言动作模型的空间理解缺陷，为机器人场景图感知评估提供结构化手段，但未涉及跨楼层结构。",
+      "tags": "query:csp",
+      "abstract_en": "A vision-language-action model (VLA) that succeeds 99% of the time on LIBERO-Spatial can still fail to tell the correct object when visually identical objects are rearranged. Current benchmarks cannot expose this, because they score whether a task finished, and cannot distinguish between errors in selecting the intended object based on its spatial relation and errors in achieving the requested relation. We introduce Robo3DSG (Robot 3D Scene Graph), a dataset and benchmark that measures spatial understanding at the level of the relation. The dataset contains 38k demonstrations over 400 relation cells, of which 132 are held out, and spans a single arm and a bimanual humanoid. Four evaluation levels compose changes along four dimensions: visual, semantic, object-anchor distance, and spatial configuration. Every layout, demonstration step, and evaluated rollout carries a hierarchical 3D scene graph whose layers run from the task to the objects and the end effector, and whose edges store the measured value of every relation. We define spatial understanding as relational binding, metric acuity, and relational production, and measure each with its robustness under composition. Our experiments suggest that current VLAs remain limited in grounding spatial instructions in metric geometry and updating object selection when relations change.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "paper_id": "20261130-20261209/2612.09451v1-self-refining-scene-memory-toward-open-world-robot-autonomy",
+      "section": "quick",
+      "title_en": "Self-Refining Scene Memory toward Open-World Robot Autonomy",
+      "authors": "Mingjie Zhang, Tengkai Zhuang, Xinlu Yan, Chengkai Wu, Guiyong Zheng, Jinni Zhou, Jie Mei, Jun Ma, Boyu Zhou",
+      "date": "2026-12-06",
+      "pdf": "https://arxiv.org/pdf/2612.09451v1",
+      "score": "6.0",
+      "evidence": "面向机器人自主性的三维物体-区域图场景记忆",
+      "tldr": "针对现有场景记忆依赖被动观测、难以主动弥补知识空缺的问题，本文提出SMART闭环框架，自主构建、维护与精化开放词汇场景记忆。方法采用三维物体-区域图，结合掩码注意力描述子、去偏关联与证据驱动的生命周期更新来组织物体与功能区域。实验表明其能维护可靠场景记忆并支撑长期自主导航，为机器人层次化场景图表示提供方法基础，但未明确涉及多楼层。",
+      "tags": "query:csp",
+      "abstract_en": "Persistent scene memory that organizes spatial and semantic knowledge is fundamental to long-term robot autonomy. However, existing scene memories largely rely on passive observations, with limited ability to actively resolve their own knowledge gaps. We present SMART (Self-refining Memory for Autonomous RoboTs), a closed-loop framework for autonomous construction, maintenance, and refinement of open-vocabulary scene memory. SMART uses a 3D object--region graph and extracts discriminative instance descriptors through mask-conditioned attentive readout of a single full-image encoding. It maintains reliable object memories through context-debiased association, fragment merging, and evidence-based lifecycle updates, while organizing functional regions using reliable multi-view semantics. To actively refine its memory, SMART jointly selects viewpoints to observe unexplored space, visually unobserved surfaces, and uncertain objects, organizing observations through its evolving region structure. On Replica and ScanNet, SMART improves object-memory panoptic quality over the strongest baselines by 39.2% and 131.1%, respectively, achieving up to 4.3$\\times$ the throughput of the fastest baseline. In closed-loop exploration, SMART achieves the highest mean memory quality while traveling 11.7% less than the shortest-distance baseline. Real-world experiments demonstrate autonomous acquisition of 380 objects across nine functional regions in over 400 m$^2$ of unknown space. During a separate one-hour mission involving 22 object-level changes, SMART continuously updates the same memory without resets, achieving 95.1% success across 184 navigation tasks.",
+      "source": "arxiv",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "errors": []
+}

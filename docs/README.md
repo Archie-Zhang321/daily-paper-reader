@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-05</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-30 ~ 2026-12-09</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 3 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>1</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>2</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>3</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-05 01:49:44 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 09:41:36 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选 3 篇场景图生成论文，聚焦动态环境、GNN 可解释性与机器人规划三个方向。最值得看的是 In4Graph（8.0/10）提出的增量式全局-时序 4D 场景图，直接面向动态人类环境。普通读者可先读这篇精读，再浏览另外两篇速读，快速了解异构 GNN 可解释性和符号规划两条应用线。</p>
+<p>本期速读了 3 篇 6 分论文，聚焦开放词汇场景图生成、视觉语言动作模型的空间理解与开放世界机器人记忆自优化。最值得关注的是场景图的关系推理与 VLA 空间理解评测，两者均指向机器人如何更准确地“看懂”三维环境。建议普通读者从基准评测类工作入手，快速把握该方向的能力边界与评测标准。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">1 篇</strong>
+    <strong class="dpr-home-dashboard-count">0 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="In4Graph: Incremental Global-Temporal 4D Scene Graph Generation for Dynamic Human Environments">In4Graph: Incremental Global-Temporal 4D Scene Graph Generation for Dynamic Human Environments</span></li></ul>
+<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">csp <strong>1</strong></span></div>
+
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">2 篇</strong>
+    <strong class="dpr-home-dashboard-count">3 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Explaining Knowledge Utilization in Heterogeneous GNNs for 3D Semantic Scene Graphs">Explaining Knowledge Utilization in Heterogeneous GNNs for 3D Semantic Scene Graphs</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Demonstrations to Symbolic Planning: Robotic Scene Graph Generation via Symbolic-Consistent Temporal Abstraction">From Demonstrations to Symbolic Planning: Robotic Scene Graph Generation via Symbolic-Consistent Temporal Abstraction</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Geometry-Guided Relational Reasoning for Open-Vocabulary Scene Graph Generation">Geometry-Guided Relational Reasoning for Open-Vocabulary Scene Graph Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Robo3DSG: Benchmarking Spatial Understanding in Vision-Language-Action Models">Robo3DSG: Benchmarking Spatial Understanding in Vision-Language-Action Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Self-Refining Scene Memory toward Open-World Robot Autonomy">Self-Refining Scene Memory toward Open-World Robot Autonomy</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">csp <strong>2</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">csp <strong>3</strong></span></div>
 </section>
 </div>
 

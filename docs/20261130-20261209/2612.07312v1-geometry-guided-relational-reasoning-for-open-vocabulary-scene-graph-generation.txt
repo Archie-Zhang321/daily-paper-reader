@@ -1,0 +1,7775 @@
+Geometry-Guided Relational Reasoning for Open-Vocabulary Scene Graph
+Generation
+Lukas Arzoumanidis
+Jannik Matijevic
+Youness Dehbi
+HafenCity University Hamburg, Computational Methods Lab
+{lukas.arzoumanidis, jannik.matijevic, youness.dehbi}@hcu-hamburg.de
+Abstract
+Scene graph generation (SGG), the task of representing an
+image as a graph of objects and their pairwise relationships,
+is dominated by models that are trained or fine-tuned on task-
+specific annotations. Such models generalize poorly beyond
+the vocabulary and the conventions of their training data,
+which limits their use in new domains. We present an ap-
+proach for open-vocabulary SGG that needs no task-specific
+training. It combines frozen foundation models with explicit
+geometry-guided relational reasoning and logical derivation.
+A multimodal large language model (MLLM) first identifies
+visible thing and stuff categories, which a vision foundation
+model segments and deterministic rules canonicalize into dis-
+joint scene nodes. To guide single-pass relational inference,
+the approach pairs Set-of-Mark prompting with image-plane
+geometry, suggesting pairs from pixel-level contact and size-
+relative gaps. Finally, deterministic graph assembly retains
+one predicate per ordered pair and applies answer set pro-
+gramming for symmetry closure. We evaluate on the full PSG
+test split in both PredCls and SGDet using open-weight and
+commercial MLLMs, and on a VG150 subset in SGDet with
+open-weight MLLMs. With GPT-6.1 Sol, we achieve 27.8
+R@100 and 26.0 mR@100 in SGDet on PSG. This exceeds
+the best previous training-free results by 12.1 and 8.6 points
+and establishes a new state of the art for approaches that re-
+quire no task-specific training, while even outperforming two
+recent approaches that fine-tune MLLMs on scene graphs.
+1. Introduction
+A scene graph describes an image as a set of objects and
+their relations, such as person riding bicycle (Fig. 1). Each
+node is tied to the pixels that show the object, and each
+directed edge carries a predicate. This structure supports
+visual question answering [13], image captioning [42] and
+embodied navigation [33], because these tasks need to know
+who interacts with whom and in what way [19].
+Scene graph generation (SGG) has traditionally been dom-
+1
+2
+3
+4
+5
+tree
+bicycle
+person
+bicycle
+path
+leaning on
+riding
+on
+2
+5
+3
+1
+4
+Figure 1. Example of a simplified grounded scene graph, with
+regions from our approach (see Fig. S10 for the complete output).
+Numbers link each node to its region, and only the grounding shows
+which of the two bicycles the person rides.
+inated by closed-vocabulary approaches trained on fixed la-
+bel sets. Classical models such as IMP [38], MOTIFS [43],
+and VCTree [34] classify objects and predicates over the
+predefined vocabularies of VG150 [19, 38] or PSG [40] by
+learning directly from their annotated graphs. In contrast,
+while open-vocabulary SGG approaches relax these fixed
+label constraints, they still rely on supervised training over re-
+lation annotations [4, 14, 20, 25, 45] and thus remain tied to
+the domains and annotation conventions of their training data.
+Recent work has turned to multimodal large language models
+(MLLMs) that are adapted by supervised fine-tuning (SFT)
+or reinforcement learning (RL) on annotated scene graphs
+and generate the graph autoregressively as text [5, 8, 36, 39].
+Yet, because both paradigms depend on curated scene
+graph annotations for training or fine-tuning, they remain
+costly to scale and have to be adapted again when the domain
+or its annotation conventions change. To bypass this anno-
+tation bottleneck, an emerging line of work builds on the
+rapid progress of frozen MLLMs and uses them in a strictly
+training-free manner, so that new images and vocabularies
+need no retraining [1, 7].
+Thus far, however, approaches built on frozen MLLMs
+have struggled with spatial and relational grounding, leav-
+1
+arXiv:2612.07312v1  [cs.CV]  4 Dec 2026
+
+
+ing their accuracy far below that of the strongest fine-tuned
+MLLMs [5, 8]. We argue that narrowing this gap does not
+require expensive fine-tuning on scene graph annotations,
+but rather a principled division of labor between neural per-
+ception and explicit geometry. Specifically, while frozen
+MLLMs struggle with precise coordinate regression, they ex-
+cel at open-ended visual recognition and at judging whether
+a relation holds once candidate regions are visually grounded
+and explicitly structured [41].
+We present GeoSGG, a task-specific training-free
+geometry-guided relational reasoning approach for open-
+vocabulary SGG that combines frozen foundation models
+with explicit geometric operations and logical derivation. An
+MLLM first identifies the visible thing and stuff categories,
+and a vision foundation model (VFM), SAM 3 [2], grounds
+them at the pixel level via text-prompted segmentation. De-
+terministic geometric rules canonicalize the resulting masks
+into scene nodes through score and area filtering, intra-class
+suppression, stuff union, and size-ordered disjoint region
+partitioning. A single MLLM pass then predicts pairwise
+relations across all objects simultaneously. Rather than rely-
+ing on visual marks alone, this relational inference is guided
+by pairing a full-resolution Set-of-Mark image [41] with ex-
+plicit image-plane geometry in the prompt, supplying pairs
+suggested from pixel-level contact and size-relative gaps.
+Finally, deterministic graph assembly keeps one predicate
+per ordered pair and applies answer set programming (ASP)
+for symmetry closure.
+We evaluate GeoSGG on the full PSG test split in both
+predicate classification (PredCls), where the annotated ob-
+jects are given, and scene graph detection (SGDet), where
+they are predicted as well, using two open-weight MLLMs
+(Qwen 3.8 and Gemma 4) alongside the commercial GPT-
+6.1 Sol, and on a 3,000-image subset of the VG150 test split
+in SGDet with open-weight MLLMs. With GPT-6.1 Sol,
+GeoSGG achieves 27.8 R@100 and 26.0 mR@100 in SGDet
+on PSG, establishing, to our knowledge, a new state of the
+art among approaches that require no task-specific training,
+while also leading this group with the open-weight Qwen 3.8
+(27B). Notably, without updating any parameter weights,
+GeoSGG surpasses two of the four recent MLLM approaches
+fine-tuned on scene graph annotations [36, 39] with every
+backbone, and with GPT-6.1 Sol by more than 12 points
+R@100, though a performance gap naturally remains relative
+to the two approaches trained directly on the PSG training
+split [5, 8]. Finally, compared to NeuroSGG [1], from which
+we adopt the alternating structure of frozen neural inference
+and deterministic processing, our geometry-guided approach
+gains, with the identical Gemma 4 backbone, +13.9 R@100
+points in PredCls and +7.5 points in SGDet.
+Our contributions are as follows:
+• We introduce GeoSGG, a training-free open-vocabulary
+SGG approach that canonicalizes text-prompted VFM
+masks into scene nodes via stuff union and size-ordered
+disjoint regions.
+• We propose geometry-guided relational prompting, pair-
+ing a full-resolution Set-of-Mark image [41] with pairs
+suggested from pixel-level contact and size-relative gaps.
+• We design a deterministic graph stage that keeps one pred-
+icate per ordered pair and enforces symmetry closure via
+answer set programming.
+2. Related Work
+Supervised SGG. IMP [38] introduced message passing
+over detected objects and the VG150 protocol. MOTIFS [43]
+showed that the most frequent predicate for a pair of ob-
+ject labels is a strong baseline, so such benchmarks reward
+dataset statistics. VCTree [34], GPS-Net [23] and RelTR [6]
+refined context modeling, while PSG [40] replaced boxes
+with panoptic segments, with Pair-Net [35], HiLo [44],
+DSGG [12] and USG [37] among its strongest models. Open-
+vocabulary approaches such as PGSG [20], LLM4SGG [14],
+RAHP [25], OvSGTR [4] and OpenPSG [45] name novel
+classes but still train on relation annotations.
+MLLM-based SGG. A recent family of approaches lets an
+MLLM write the graph as text. ASMv2 [36] and LLaVA-
+SpaceSGG [39] are instruction-tuned on large corpora of
+relation conversations and spatial scene graph descriptions.
+R1-SGG [5] fine-tunes an MLLM on annotated scene graphs
+and refines it with reinforcement learning whose rewards are
+computed against the annotated graph, and SGG-R3 [8] like-
+wise combines supervised fine-tuning, relation augmentation
+and reinforcement learning. In contrast, OwSGG [7] uses an
+untuned MLLM to list the objects, detects them as boxes with
+Grounding DINO [24], refines the candidate pairs and pre-
+dicts their relations. NeuroSGG [1] is training-free as well
+and grounds its nodes as masks with SAM 3. GeoSGG be-
+longs to this training-free group but, unlike OwSGG, works
+on pixel masks and panoptic regions and asks for all relations
+of an image in one prompt.
+Visual prompting and spatial knowledge. SAM 3 [2]
+extends promptable segmentation [17, 32] to short noun
+phrases and returns all matching instances. Set-of-Mark
+prompting [41] overlays numbered marks on an image so
+that an MLLM can refer to regions by number. NeuroSGG
+and GeoSGG both query SAM 3 with names chosen by the
+MLLM and both use numbered marks. NeuroSGG further
+used a box abstraction inspired by the Region Connection
+Calculus [31] to reject predicates after prediction. GeoSGG
+instead builds on the observation that what counts as near
+depends on the size of the objects [3, 9] and defines a size-
+relative gap between masks.
+2
+
+
+Image
+(SGDet)
+Step 1
+MLLM Category
+Proposal
+Step 2
+VFM
+Segmentation
+Step 3
+Mask
+Canonicalization
+Step 6
+MLLM Relation
+Prediction
+Step 4
+Set-of-Mark Image ˜I
+Step 5
+Objects T & Pairs S
+Image + GT
+(PredCls)
+Step 7
+Graph
+Assembly
+Step 8
+Symmetry
+Closure
+Step 9
+Triplet
+Ranking
+Scored
+Scene Graph
+Node construction
+Relation reasoning
+Scored graph
+Neural prediction
+Explicit operation
+Logical derivation
+Input / output
+Figure 2. The proposed approach. Blue marks neural predictions,
+grey explicit operations, orange logical derivation, and teal the
+inputs and the output. In the closed-vocabulary benchmark settings,
+and optionally in domain-specific usage, object labels enter at step 1
+and predicates at step 6. Without them the MLLM names objects
+and relations freely in the open-vocabulary setting.
+3. Approach
+3.1. Overview
+Given an image I, scene graph generation returns a graph
+G = (N, E) with nodes N and directed edges E. Each node
+ni = (ℓi, ri, si) has a label ℓi, a region ri given as a set of
+pixels, and a score si ∈[0, 1]. Each edge (i, p, j, c) states
+a predicate p from subject i to object j with a confidence
+c ∈[0, 1]. A benchmark fixes a set C of object labels and
+a set P of predicates, while in the open-vocabulary setting
+both are unrestricted. GeoSGG builds G in three stages
+and nine steps (Fig. 2). The node stage turns the image
+into the nodes N with fixed regions, the relation stage asks
+an MLLM which relations hold between these nodes, and
+the graph stage checks its answer A, completes declared
+symmetries and ranks the relations, which yields ranked
+directed edges E.
+While the components of our approach differ by design,
+they operate in a unified framework in which neural pre-
+dictions come from two frozen foundation models, with the
+MLLM proposing visible categories and predicting relations
+and the VFM, in this work SAM 3 [2], grounding those
+categories in the scene. Explicit operations then use deter-
+ministic rules to construct the nodes, assemble the relation
+prompt, validate the output, and rank triplets, whereas logi-
+cal derivation occurs solely during symmetry closure. No
+model is trained and no parameter is fitted to scene graph an-
+notations, as all prompts, thresholds, and rules remain fixed
+design choices shared across vocabularies. This division fol-
+lows a single guiding principle whereby a step is delegated
+to a neural model only when it requires visual perception or
+semantics, while anything measurable on the pixel masks
+is computed deterministically. Consequently, image-plane
+geometry enters before the MLLM judges relations rather
+than as a filter afterwards, and because every node origi-
+nates from a segmentation mask, the resulting graph cannot
+contain ungrounded objects.
+3.2. Node construction
+Category proposal (step 1). The MLLM receives an image
+and proposes the categories that are visible, each once, as
+a list of things and a list of stuff. We write this first call as
+Φ(I, C), where Φ denotes the MLLM. Things are countable
+objects, such as persons or cars, and every instance becomes
+its own node. Stuff denotes surfaces and regions without a
+natural count, such as sky or road, and all regions of one
+stuff label become one node. In the open-vocabulary setting
+the MLLM chooses the categories freely, while in a closed-
+vocabulary benchmark setting it chooses them from the label
+lists, which it receives as text. Although a fixed label list
+would allow querying SAM 3 with every label directly, we
+keep the proposal step in the benchmark settings, so that they
+run the same steps as the open-vocabulary setting (Sec. D).
+Segmentation (step 2). Each chosen label becomes one
+text query to SAM 3 [2], written as a short noun phrase
+(Sec. C). SAM 3 returns every matching region as a can-
+didate (mk, sk) with a binary mask mk, which we obtain
+by thresholding the mask probability at 0.5, and a score
+sk ∈[0, 1]. We keep the candidates with sk > 0.5, a score
+threshold that gave the highest node F1 among the thresholds
+evaluated on a development set (Tab. S10), while the mask
+threshold is the SAM 3 default.
+Canonicalization (step 3). One object can produce sev-
+eral overlapping masks, and one stuff category can come in
+fragments, so fixed rules with constant thresholds turn the
+candidates into nodes. Masks with fewer than 25 pixels are
+discarded, and within a thing label we visit the candidates
+by descending score and suppress a candidate ma if a kept
+candidate mb of the same label satisfies
+IoU(ma, mb) ≥0.55
+or
+Cont(ma, mb) ≥0.85,
+(1)
+where Cont(ma, mb) = |ma ∩mb|/ min(|ma|, |mb|) is the
+share of the smaller mask that lies inside the other. The
+containment test catches a fragment inside a larger mask
+of the same object, where the IoU stays small. This intra-
+class suppression never compares masks of different labels,
+since the mask of a person may rightly contain that of a
+handbag. The candidates (mk, sk) of a stuff label are united
+into one node with the mask m = S
+k mk and the highest
+score s = maxk sk. This stuff union follows the panoptic
+convention [16] of PSG, where a stuff class forms one region.
+Region preparation (step 3). The kept masks can still
+overlap, because SAM 3 answers each query on its own, so
+3
+
+
+things: person, bicycle, handbag, cell phone, car
+stuff: road, pavement, bridge, fence, river,
+building, window, door, roof
+No accepted mask: cell phone, river, door
+(a) image and 14 proposed categories (b) SAM 3 masks, each outlined (66)
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+(c) nodes within each label (14)
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+(d) canonical regions, numbered (10)
+building 1
+person 2
+car 3
+car 4
+car 5
+fence 6
+car 7
+handbag 8
+pavement 9
+bicycle 10
+removed
+bridge
+road
+roof
+window
+Figure 3. Node construction: (a) the MLLM proposes 14 categories,
+(b) SAM 3 returns 66 masks for 11 of them, (c) filtering, duplicate
+suppression and the stuff union leave 14 nodes, (d) region prepa-
+ration yields 10 nodes with disjoint regions, numbered in reading
+order. (COCO image 450940, CC BY-NC-SA 2.0)
+region preparation assigns each pixel to at most one node.
+The nodes are visited in a fixed order ≺, in which things
+come before stuff, as in Panoptic FPN [15]. Among things,
+smaller masks come first and a higher score breaks ties,
+while stuff follows by descending score. Node i receives the
+pixels of its mask that no earlier kept node has claimed,
+ri = mi \
+[
+j≺i
+rj,
+(2)
+and it is removed before it claims any pixel if |ri| < 1
+2|mi|.
+Visiting smaller things first protects nested objects, such
+as a tie on a person, whose pixels the larger mask would
+otherwise take. The half rule follows the fusion rule of
+Panoptic FPN [15] and keeps heavily clipped nodes out of
+the prompt. Otherwise a bridge that is already covered by
+a fence and the pavement would remain as scattered edge
+pixels (Fig. 3). The node stage thus ends with n nodes whose
+regions are pairwise disjoint, ri ∩rj = ∅for i̸ = j. Area
+and box of every node are then computed again from ri, and
+all later steps and the evaluation use these regions.
+3.3. Geometry-guided relation reasoning
+The MLLM receives one relation prompt per image, so it
+sees every object when it answers. The prompt carries three
+kinds of evidence, the marked image ˜I, the object list T and
+the suggested pairs S.
+Marked image (step 4). We index the n nodes from 1 to
+n in reading order of their upper-left bounding-box coordi-
+nates and render a full-resolution Set-of-Mark [41] overlay ˜I
+directly in place of the raw image. Specifically, each region
+ri is blended with a palette color κi at α = 0.2, yielding
+˜I(u) = (1 −α) I(u) + α κi for all u ∈ri, so that the object
+stays visible under its mark, and a compact, high-contrast
+tag shows the number i. Because colors serve purely for
+visual separation and labels are omitted from the overlay, the
+MLLM references regions strictly by their numeric indices i,
+which tells apart instances of the same category.
+Object list and suggested pairs (step 5). One row per node
+gives its number, label and type (thing or stuff), so that the
+answer can name every object by the number on its tag. For
+n nodes there are n(n −1) ordered pairs, and most of them
+carry no annotated relation. A list of pairs worth checking,
+derived from two measurements in the image plane, therefore
+guides the MLLM. Let
+d(i, j) =
+min
+u∈ri, v∈rj∥u −v∥2
+(3)
+be the smallest distance between the pixels of two regions.
+Two regions are in contact if d(i, j) ≤1.5 pixels, which
+admits exactly the eight neighbors of a pixel (Fig. 4a). For
+all other pairs, a distance in pixels says little on its own.
+A gap of fifty pixels separates two cups clearly, while two
+buildings with this gap stand side by side (Fig. 4b). We
+therefore measure the gap relative to the size of the regions,
+γ(i, j) =
+d(i, j)
+1
+2
+ p
+|ri| +
+p
+|rj|
+,
+(4)
+where the square root of the area serves as the size of a
+region, so γ = 1 means a gap as wide as the mean size of the
+two regions. A pair is near if γ < 1, apart if 1 ≤γ ≤2, and
+far otherwise, where we fixed the bounds in advance without
+tuning them. The normalization follows the finding that what
+counts as near depends on the size of the objects [3, 9].
+The list of suggested pairs combines all unordered pairs of
+touching nodes with an additional pair connecting each node
+i to its nearest non-touching neighbor ν(i), which minimizes
+d(i, j) among all separated nodes, unless their gap is far,
+Sc =
+
+{i, j} | i̸ = j, d(i, j) ≤1.5
+	
+,
+(5)
+Snn =
+
+{i, ν(i)} | γ(i, ν(i)) ≤2
+	
+.
+(6)
+A pair of Snn carries the words small gap if it is near and
+gap if it is apart (Fig. 4c,d). The list S = Sc ∪Snn thus
+contains all contact pairs and at most n further pairs.
+This list acts as an open suggestion rather than a hard filter,
+leaving every ordered pair available so the model can still
+predict relations outside the list. Moreover, these geometric
+cues do not prescribe specific predicates, because boundary
+4
+
+
+ri
+rj
+√
+2
+d =
+√
+2 ≤1.5 px
+(a) contact
+d
+d
+γ ≈2.6
+far
+γ ≈0.7
+near
+0
+1
+2
+γ
+near
+apart
+far
+(b) size-relative gap
+1
+2
+3
+4
+5
+meet
+small gap
+gap
+far,
+no pair
+contact
+nearest neighbor
+(c) suggested pairs
+Pairs whose regions meet:
+[. . . ]
+- 2 (person) and 4 (handbag)
+[. . . ]
+Each object’s nearest neighbour among the objects
+its region does not meet, closest first:
+[. . . ]
+- 4 (handbag) and 6 (bicycle): small gap
+[. . . ]
+(d) text in the prompt
+Figure 4. Geometry guidance: (a) two regions are in contact if
+their closest pixels are adjacent, including diagonally, (b) non-
+touching pairs are evaluated by their gap d relative to the region
+sizes, meaning that the same pixel gap can be far for small regions
+but near for large ones, (c) the list of suggested pairs retains every
+pair in contact along with the closest non-touching neighbor of
+each node, unless that neighbor is classified as far, (d) the resulting
+pair list passed to the MLLM for the scene in Fig. 3, shortened.
+contact only means that two regions meet in the 2D image
+rather than physically touching in the 3D scene, and the
+MLLM decides which relation the image actually shows.
+Image-plane geometry thus guides the MLLM’s attention
+during reasoning, whereas filtering relations after generation
+can only remove predictions and never add a missed one.
+Relation prediction (step 6). A system prompt, identical
+for all images of a vocabulary, states the task, explains the
+marks, lists the allowed predicates if there are any, and gives
+the rules and the answer format (Sec. C). The rules ask the
+model to consider every pair, to give at most one relation per
+ordered pair with the most specific predicate that the image
+shows, and to leave out pairs whose relation the image does
+not show. The answer of this second call, A = Φ(˜I, T, S, P),
+is a set of stated relations (i, p, j, c), each with a few words
+of evidence and a confidence c ∈[0, 1], which later ranks the
+relations. In the benchmark settings the prompt deliberately
+names no kind of relation to look for, since naming the rela-
+tions that a benchmark annotates would bias the answers to-
+wards what it rewards (Sec. 4.5), whereas a domain-specific
+system prompt is meant to guide the graph (Sec. 3.5).
+3.4. Scored graph
+Answer check (step 7). An answer is valid if every stated
+relation (i, p, j, c) ∈A names two listed nodes, i, j ∈
+{1, . . . , n}, an allowed predicate, p ∈P, and a confidence
+c ∈[0, 1]. An invalid answer triggers one repair request that
+contains the error, and if the repair fails as well, the image
+gets no graph and counts as zero in the evaluation.
+Predicate selection (step 7). Let Aij ⊆A be the relations
+that the model states from i to j. If Aij holds several predi-
+cates, the graph keeps the most confident one. A tie goes to
+a specific predicate over a generic spatial one, because the
+prompt asks for the most specific predicate, and a remaining
+tie goes to the relation stated first. Each benchmark vocabu-
+lary declares its generic spatial predicates, which are over,
+in front of, beside, on and in for PSG. We write E0 for the
+remaining relations, at most one per ordered pair.
+Symmetry closure (step 8). For each vocabulary, we manu-
+ally specify the symmetric predicates Psym ⊆P that hold
+in both directions, namely beside for PSG, near for VG150,
+and none in the open-vocabulary setting. When the model
+states a symmetric relation from i to j and nothing from j to
+i, the closure adds the converse with the same confidence,
+E = E0 ∪
+
+(j, p, i, c)
+ (i, p, j, c) ∈E0,
+p ∈Psym, Aji = ∅
+	
+.
+(7)
+As the only step that derives a relation by a rule, the closure
+uses a two-rule answer set program in clingo [10] (Sec. C).
+Relation ranking (step 9). Each relation receives the score
+σ(i, p, j) = si · c · sj.
+(8)
+The relations of an image are ordered by descending σ, and
+the evaluation reads the first K of them. In SGDet the seg-
+mentation scores separate relations with equal confidences,
+whereas in PredCls every node has score 1. Relations added
+by the symmetry closure follow all stated relations of the
+image, so a derived relation never displaces a stated one from
+the top-K predictions. The score only orders relations, since
+the confidence assigned by the MLLM is not probabilistic.
+3.5. Vocabularies and settings
+Our approach supports the open-vocabulary setting, in which
+the MLLM names objects and relations freely, and the bench-
+mark settings PSG and VG150, in which the label lists enter
+the two prompts as text and the answers are restricted to
+them so that they can be scored. A domain-specific setting
+accepts a user-defined system prompt along with an optional
+label list or additional context. This prompt can define the
+predicates of a domain and state what the graph should re-
+port, so the focus of the MLLM is guided by text alone and
+without training. VG150 annotates boxes and object parts, so
+it keeps overlapping masks and splits the contact pairs into
+nested, partly overlapping and edge-touching pairs. SGDet
+runs all nine steps, while PredCls replaces steps 1–3 with
+segments and labels, entering step 4 with score 1 (Fig. 2).
+5
+
+
+4. Experiments
+4.1. Setup
+Benchmarks and metrics. PSG [40] annotates 80 thing
+classes, 53 stuff classes and 56 predicates on COCO im-
+ages [22]. We evaluate on its full test split of 2,186 entries,
+of which the 2,177 with annotated relations are scored. We
+report recall (R@K), the share of annotated relations found
+among the K highest-ranked relations of an image, and
+mean recall (mR@K), which averages the recall over the
+predicates so that rare predicates count as much as frequent
+ones, for K ∈{20, 50, 100}. A predicted relation matches
+when its three labels agree with an annotated relation and
+both masks reach an IoU of at least 0.5 with the annotated
+segments. We use the official PSG evaluator [40] and give
+the scores of a second evaluator [26] in Sec. B. An image
+without a graph counts as zero, which occurred only with
+Gemma 4. VG150 [19, 38] serves as a transfer test to a sec-
+ond vocabulary and to matching on boxes, for which we run
+SGDet on the 3,000 test images that NeuroSGG used [1].
+Backbones and development. We use three MLLMs, the
+open-weight Gemma 4 (31B) [11] and Qwen 3.8 (27B) [29],
+which we host locally, and the commercial GPT-6.1 Sol [27].
+On VG150 we also run Qwen 3.6 (35B) [28], a backbone that
+NeuroSGG also used, for a direct comparison in Tab. 2. In
+SGDet, SAM 3 segments the proposed categories for every
+backbone, while PredCls uses the annotated segments. The
+decoding settings of the MLLMs, such as the temperature,
+are given in Sec. B. We settled all design choices on 400
+randomly selected PSG training images, which we call the
+development set, and changed one component at a time. The
+only exception is the rule that ranks derived relations last,
+which we added after the first test run (Sec. B).
+4.2. Comparison groups
+Published PSG numbers come from approaches that use
+scene graph annotations in very different ways, so we distin-
+guish three groups. Task-specific training-free approaches fit
+no parameter to scene graph annotations. A benchmark vo-
+cabulary reaches their frozen models only as a list of words.
+This group contains GeoSGG, NeuroSGG [1], OwSGG [7]
+and untuned MLLMs that are prompted for a graph directly.
+MLLMs fine-tuned on scene graphs start from the same
+kind of general-purpose model but update its weights with
+scene graph annotations. R1-SGG [5] first trains the MLLM
+with supervised fine-tuning on annotated scene graphs and
+then continues with reinforcement learning, where the re-
+ward is computed by matching the generated graph against
+the annotated one. SGG-R3 [8] likewise combines super-
+vised fine-tuning on annotated graphs with reinforcement
+learning.
+ASMv2 [36] and LLaVA-SpaceSGG [39] are
+instruction-tuned on relation corpora that are built from exist-
+ing relation annotations. In all four cases, gradient updates
+teach the model which objects and predicates annotators
+mark and how densely they mark them, so fine-tuning is a
+supervised training on this task.
+Supervised specialist models, with a closed or an open
+vocabulary, are trained on the PSG training annotations with
+an architecture built for the task [12, 35, 37, 40, 44, 45].
+A like-for-like comparison exists only within the first
+group, and it is our primary comparison. Beyond it, the fine-
+tuned MLLMs are the most informative reference, because
+they differ from the training-free group in one main factor,
+the use of scene graph annotations. The margin to these
+baselines therefore reflects the benefit of explicit supervision.
+Supervised specialist models, in contrast, show how well
+a model can fit the annotation conventions of a benchmark
+once it has seen the training split, and we list them in Tab. S1
+only for orientation.
+The protocols differ as well, because all MLLM baselines
+are matched on bounding boxes, while GeoSGG is matched
+on masks, generally the stricter criterion [16, 40], and some
+baselines use another split or state only one K. Trained
+models may rank several predicates for one object pair [26]
+and fill all K places, while GeoSGG keeps one predicate and
+states only the relations it considers shown, on average 14 to
+31 per image (Sec. F). Whenever these protocol differences
+introduce a bias, they disadvantage GeoSGG, and Tab. 1
+explicitly marks each case.
+4.3. Results on PSG
+Training-free approaches. Table 1 shows that GeoSGG sets
+a new state of the art in the training-free group. In SGDet, the
+best previous training-free results are 15.7 R@100, reached
+by NeuroSGG and by an untuned Qwen2.5-VL (32B), and
+17.4 mR@100, reached by the latter. GeoSGG with GPT-
+6.1 Sol obtains 27.8 and 26.0, which is 12.1 and 8.6 points
+higher. This lead does not depend on the commercial model,
+since with the open-weight Qwen 3.8 (27B) GeoSGG still
+obtains 22.0 and 19.4 and stays ahead of the untuned 32B
+model and of OwSGG with its 72B model. With Gemma 4,
+GeoSGG leads the earlier approaches in recall (20.2) but
+not in mean recall (10.2), because its matches come mostly
+from frequent predicates. In PredCls, where only NeuroSGG
+reports numbers in this group, GeoSGG raises R@100 from
+30.5 to 48.3 and mR@100 from 20.6 to 37.6.
+Fine-tuned MLLMs. Without any fine-tuning, GeoSGG sur-
+passes ASMv2 and LLaVA-SpaceSGG with all three back-
+bones in R@100, and with Qwen 3.8 and GPT-6.1 Sol also
+in mR@100. R1-SGG and SGG-R3, which are fine-tuned
+on PSG training graphs, remain clearly ahead. The distance
+from GeoSGG to R1-SGG is 15.7 points R@100 and 7.7
+points mR@100, reflecting the missing scene graph super-
+vision. It is about half as large in mean recall as in recall,
+6
+
+
+Table 1. Results on the PSG test split in percent. Approaches are grouped by their use of scene graph annotations, and the best training-free
+result per column is bold. A dash means not reported, and a paper that gives a single K appears under K = 100. GeoSGG and NeuroSGG
+are matched on masks with the official PSG evaluator. Marks denote deviations from this protocol. b Matched on boxes. v Validation split.
+k K not stated. r As reported by Feng et al. [8].
+Predicate Classification (PredCls)
+Scene Graph Detection (SGDet)
+Approach
+R@20 R@50 R@100 mR@20 mR@50 mR@100
+R@20 R@50 R@100 mR@20 mR@50 mR@100
+Multimodal LLMs, no supervised fine-tuning on scene graph annotations
+Qwen2-VL 7B, untuned [5]b,k
+–
+–
+–
+–
+–
+–
+–
+–
+3.18
+–
+–
+4.33
+OwSGG, Qwen2-VL 72B [7]b,v
+–
+–
+–
+–
+–
+–
+7.36
+10.68
+13.98
+7.22
+10.49
+13.67
+Qwen2.5-VL 32B, untuned [8]b
+–
+–
+–
+–
+–
+–
+–
+–
+15.69
+–
+–
+17.38
+NeuroSGG, Gemma 4 31B [1]
+24.3
+24.5
+24.5
+14.2
+14.3
+14.3
+12.7
+12.7
+12.7
+9.0
+9.0
+9.0
+NeuroSGG, Qwen 3.6 35B [1]
+30.3
+30.5
+30.5
+20.5
+20.6
+20.6
+15.7
+15.7
+15.7
+12.3
+12.3
+12.3
+GeoSGG, Gemma 4 31B (ours)
+35.47
+38.31
+38.38
+16.16
+17.20
+17.22
+19.60
+20.13
+20.16
+9.99
+10.17
+10.17
+GeoSGG, Qwen 3.8 27B (ours)
+39.43
+40.30
+40.31
+27.68
+28.03
+28.03
+21.82
+22.02
+22.03
+19.25
+19.35
+19.35
+GeoSGG, GPT-6.1 Sol (ours)
+40.90
+46.99
+48.25
+28.74
+35.53
+37.62
+25.15
+27.51
+27.78
+23.77
+25.89
+26.02
+Multimodal LLMs, supervised fine-tuning on scene graph annotations
+ASMv2 13B [36]b,r
+–
+–
+–
+–
+–
+–
+–
+–
+14.80
+–
+–
+11.80
+LLaVA-SpaceSGG 13B [39]b,r
+–
+–
+–
+–
+–
+–
+–
+–
+15.40
+–
+–
+13.20
+R1-SGG 7B [5]b,k
+–
+–
+–
+–
+–
+–
+–
+–
+43.48
+–
+–
+33.71
+SGG-R3 3B [8]b
+–
+–
+–
+–
+–
+–
+–
+–
+52.49
+–
+–
+44.30
+Table 2. NeuroSGG and GeoSGG with identical backbones, as
+R@100 and mR@100 in percent with the gain in parentheses. The
+VG150 rows use the same 3,000 test images. There, NeuroSGG
+decoded at temperature 0 and GeoSGG at temperature 1.
+NeuroSGG [1]
+GeoSGG
+Benchmark
+Backbone
+R
+mR
+R
+mR
+PSG, PredCls
+Gemma 4 24.5
+14.3
+38.4 (+13.9) 17.2 (+2.9)
+PSG, SGDet
+Gemma 4 12.7
+9.0
+20.2 (+7.5)
+10.2 (+1.2)
+VG150, SGDet Gemma 4
+3.9
+2.7
+7.5 (+3.5)
+5.4 (+2.7)
+VG150, SGDet Qwen 3.6
+4.1
+2.7
+5.9 (+1.8)
+5.6 (+2.9)
+which suggests that supervision helps most with the frequent
+predicates. However, this advantage depends on training
+on the same benchmark, as R1-SGG fine-tuned on VG150
+instead of PSG reaches only 9.1 recall and 5.1 mean recall
+on PSG, against 43.5 and 33.7 [5].
+4.4. Comparison with identical backbones
+With the identical Gemma 4 backbone, GeoSGG improves
+R@100 on PSG over NeuroSGG by 13.9 points in PredCls
+and by 7.5 points in SGDet, so the gain comes from the
+approach and not from the backbone (Tab. 2). In PredCls,
+where the nodes are given, this improvement stems from the
+relation prompt and the graph stage alone (Tab. S11). Mean
+recall rises less with this backbone, by 2.9 and 1.2 points,
+so Gemma 4 gains mostly on frequent predicates, whereas
+the stronger backbones show a much smaller gap between
+recall and mean recall (Tab. 1). On VG150, whose scores
+influenced no design choice, GeoSGG roughly doubles the
+mean recall of NeuroSGG with both shared backbones and
+reaches 8.7 R@100 and 6.3 mR@100 with Qwen 3.8. The
+absolute VG150 values stay low, which NeuroSGG attributed
+to sparse output and to annotation conventions that favor a
+few frequent predicates [1].
+4.5. Analysis
+Recall per predicate. Predicates that describe a visible
+interaction are found reliably (Fig. S7), and in PredCls rid-
+ing, holding and standing on are matched in about 70 to
+85 % of the cases with every backbone. Four predicates,
+attached to, enclosing, playing and talking to, are almost
+never matched even with annotated nodes, probably because
+their use in PSG follows conventions that the neutral prompt
+does not convey. PSG annotates, for instance, person playing
+skateboard, where the MLLMs state riding or standing on
+(Sec. F). A model trained on the PSG training split learns
+such conventions, even where another predicate describes
+the image equally well or better. The backbones differ most
+on predicates that need a fine judgement of activity or depth,
+such as walking on, eating and in front of.
+Node recall per class. The step from PredCls to SGDet costs
+18 to 21 points R@100 with every backbone, so predicting
+the nodes instead of receiving them loses more than 40 %
+of the recall. The losses concentrate on classes with an
+ambiguous label or extent, such as table against dining table,
+tree, building and paper (Fig. S8).
+Ablations and runtime. On the test split, removing the
+suggested pairs from the relation prompt lowers R@100
+by 2.9 points with Qwen 3.8 in PredCls (95 % interval 2.3
+to 3.6, Tab. 3), while the loss of 1.3 points in mR@100
+7
+
+
+Table 3. Change of R@100 and mR@100 in points relative to
+Tab. 1, on the PSG test split. No suggested pairs removes the sug-
+gested pairs from the relation prompt. The PSG-informed prompt
+adds statistics of the PSG training annotations and illustrates how
+much a prompt tailored to the benchmark can guide the MLLM.
+PredCls
+SGDet
+Variant
+Backbone
+R
+mR
+R
+mR
+No suggested pairs
+Qwen 3.8
+−2.9
+−1.3
+–
+–
+PSG-informed
+Qwen 3.8
++3.6
++0.8
++2.3
++0.4
+prompt
+GPT-6.1 Sol
++5.9
++4.1
++4.5
++3.6
+is not statistically significant. The suggested pairs cover
+89.9 % of the annotated triplets, and showing them adds
+416 matched triplets on these pairs, against 5 lost on all
+others. The symmetry closure adds 0.4 to 2.0 points R@100
+across backbones and tasks and never lowers the recall of an
+image (Tab. S6). On the development set, merging all masks
+of a stuff label into one node, instead of suppressing the
+overlapping ones, raised node precision by 16.9 points, and
+a color fill without outline gave the highest recall among five
+marking styles (Sec. D). Two additions to each suggested
+pair, a note on direction and depth [21] and a hint on possible
+predicates, did not raise recall and were dropped (Sec. E).
+One image takes on average 19 seconds with Qwen 3.8 and
+146 seconds with GPT-6.1 Sol in SGDet (Fig. S9).
+PSG-informed prompt. A PSG-informed system prompt
+adds per-predicate statistics of the PSG training annotations
+to the final prompt as context (Sec. D) and shows how far
+text alone guides the MLLM. It raises R@100 by 2.3 to 5.9
+points and mR@100 by 0.4 to 4.1 points (Tab. 3), up to 32.3
+and 29.6 in SGDet with GPT-6.1 Sol. The gains come from
+annotation conventions, since the recall of over, whose most
+frequent PSG pairs have the sky as subject, rises by 15 to 37
+points and playing reaches about 30 %, while riding falls by
+9 to 14 points. No weight is updated, but the prompt uses
+PSG training annotations, so we report these runs separately
+from GeoSGG (Sec. 4.2). Repeated runs of Qwen 3.8 gave
+identical scores (Sec. B), so its gains are not run-to-run noise.
+4.6. Open-vocabulary and domain-specific usage
+Without a label list, our approach names objects and relations
+freely, and a focus paragraph in its two system prompts
+directs it to a domain without any training. Figure 5 shows
+two such graphs for images from outside the benchmarks.
+For the facade, which is described with overlapping regions
+as in the VG150 setting, the MLLM proposes 80 categories
+down to window panes, frames, sills and pediments, and 434
+of the 794 relations are part of relations from a pane to its
+window, its facade and its building. For the flooded area,
+the graph relates the water to each of the 111 other objects
+(a) facade image
+above
+above
+above
+made of
+made of
+part of
+above
+part of
+left of
+adjacent to
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+above
+left of
+part of
+left of
+adjacent to
+made of
+part of
+left of
+left of
+left of
+left of
+left of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+above
+left of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+made of
+part of
+made of
+part of
+part of
+left of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+made of
+part of
+part of
+made of
+part of
+above
+left of
+part of
+part of
+left of
+part of
+part of
+above
+left of
+part of
+part of
+below
+part of
+part of
+part of
+left of
+part of
+above
+left of
+part of
+left of
+part of part of
+below
+part of
+part of
+part of
+part of
+below
+made of
+part of
+above
+left of
+part of
+below
+part of
+part of
+below
+made of
+part of
+below
+part of
+part of
+above
+part of
+below
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+below
+part of
+left of
+part of part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+above
+above
+left of
+part of
+part of
+left of
+part of part of
+left of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+left of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+part of
+above
+above
+left of
+part of
+below
+made of
+part of
+above
+made of
+part of
+part of
+part of
+left of
+part of part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+made of
+part of
+part of
+part of
+made of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+above
+above
+part of
+above
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+left of
+part of
+left of
+part of
+part of
+part of
+part of
+left of
+part of
+above
+above
+left of
+part of
+part of
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+left of
+part of part of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+above
+made of
+part of
+below
+made of
+part of
+below
+part of
+part of
+made of
+part of
+above
+made of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+above
+made of
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+above
+left of
+part of
+part of
+above
+above
+part of
+above
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+part of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+part of
+part of
+left of
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+part of
+above
+above
+above
+above
+above
+above
+part of
+below
+part of
+part of
+below
+part of
+part of
+below
+part of
+part of
+below
+part of
+part of
+part of
+part of
+below
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+made of
+part of
+part of
+part of
+below
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+above
+part of
+made of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+left of
+part of
+above
+above
+part of
+part of
+part of
+part of
+left of
+part of
+part of
+above
+above
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+left of
+left of
+part of
+above
+above
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+above
+left of
+part of
+left of
+part of
+above
+above
+part of
+part of
+left ofleft of
+part of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+part of
+left of
+part of
+below
+made of
+part of
+below
+made of
+part of
+part of
+made of
+part of
+above
+part of
+above
+above
+in front of
+in front of
+part of
+in front of
+in front of
+part of
+below
+part of
+made of
+part of
+attached to
+in front of
+above
+made of
+part of
+below
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+part of
+above
+mounted on
+part of
+part of
+part of
+above
+above
+part of
+part of
+mounted on
+part of
+left of
+part of
+above
+above
+part of
+part of
+part of
+left of
+part of
+above
+part of
+part of
+left of
+part of
+above
+part of
+mounted on
+left ofleft of
+part of
+above
+part of
+left ofleft of
+part of
+part of
+left of
+part of
+part of
+above
+part of
+left of
+part of
+part of
+left of
+part ofpart of
+left ofleft of
+part of
+left ofleft of
+part of
+left of
+part ofpart of
+left of
+part of
+left of
+part of
+part of
+part of
+in front of
+mounted on
+left of
+left of
+part of
+left of
+mounted on
+displayed in
+mounted on
+below
+part of
+below
+part of
+below
+part of
+below
+part of
+in front of
+standing on
+in front of
+standing on
+in front of
+standing on
+in front of
+painted on
+below
+part of
+part of
+below
+left of
+part of
+below
+left of
+part of
+part of
+below
+left of
+part of
+part of
+part of
+in front of
+in front of
+borders
+borders
+painted on
+1 sky
+2 beige stucco
+3 building
+4 building facade
+5 wall vent
+6 building
+7 building facade
+8 cornice
+9 downspout
+10 wall vent
+11 gutter
+12 wall vent
+13 wall vent
+14 building
+15 building facade
+16 downspout
+17 window frame
+18 window
+19 window frame
+20 window surround
+21 window
+22 window frame
+23 window surround
+24 window pane
+25 window
+26 window pane
+27 window pane
+28 window surround
+29 window frame
+30 window
+31 window pane
+32 cornice
+33 window surround
+34 window frame
+35 window pane
+36 window
+37 window surround
+38 window frame
+39 window
+40 window pane
+41 window surround
+42 window frame
+43 window surround
+44 window
+45 window surround
+46 window pane
+47 window frame
+48 window
+49 window pane
+50 window sill
+51 window surround
+52 window frame
+53 window pane
+54 window
+55 window pane
+56 window pane
+57 window sill
+58 window surround
+59 window frame
+60 window surround
+61 window sill
+62 window
+63 window sill
+64 window pane
+65 window sill
+66 window sill
+67 window frame
+68 window
+69 window sill
+70 window frame
+71 window surround
+72 window
+73 window sill
+74 window pane
+75 window pane
+76 window frame
+77 window surround
+78 window
+79 window frame
+80 window
+81 window pane
+82 window pane
+83 window pane
+84 window pane
+85 window frame
+86 window
+87 window frame
+88 window surround
+89 window
+90 window pane
+91 window pane
+92 cornice
+93 window frame
+94 window
+95 window sill
+96 cornice
+97 decorative relief
+98 frieze
+99 window pane
+100 window pane
+101 window frame
+102 window surround
+103 window
+104 window pane
+105 pink stucco
+106 window frame
+107 window surround
+108 window
+109 decorative relief
+110 frieze
+111 window pane
+112 decorative relief
+113 frieze
+114 frieze
+115 decorative relief
+116 frieze
+117 arch
+118 arched pediment
+119 pediment panel
+120 triangular pediment
+121 window surround
+122 window frame
+123 window lintel
+124 decorative relief
+125 window surround
+126 decorative relief
+127 frieze
+128 window surround
+129 window surround
+130 frieze
+131 decorative relief
+132 decorative relief
+133 frieze
+134 decorative relief
+135 window surround
+136 window surround
+137 window frame
+138 window frame
+139 decorative relief
+140 frieze
+141 window
+142 window pane
+143 frieze
+144 window surround
+145 decorative relief
+146 window
+147 window frame
+148 window frame
+149 window surround
+150 window
+151 window pane
+152 window
+153 window frame
+154 decorative relief
+155 frieze
+156 window surround
+157 decorative relief
+158 window
+159 window pane
+160 window frame
+161 window pane
+162 window
+163 window pane
+164 window pane
+165 window pane
+166 window frame
+167 window pane
+168 window pane
+169 window
+170 window frame
+171 window pane
+172 window
+173 window pane
+174 frieze
+175 window pane
+176 window pane
+177 decorative relief
+178 cornice
+179 cornice
+180 window sill
+181 window sill
+182 window frame
+183 window surround
+184 arched pediment
+185 pediment panel
+186 triangular pediment
+187 window lintel
+188 arched pediment
+189 pediment panel
+190 triangular pediment
+191 window lintel
+192 window surround
+193 arched pediment
+194 pediment panel
+195 window surround
+196 decorative relief
+197 frieze
+198 window frame
+199 triangular pediment
+200 arched pediment
+201 decorative relief
+202 frieze
+203 pediment panel
+204 triangular pediment
+205 window lintel
+206 window surround
+207 decorative relief
+208 frieze
+209 window lintel
+210 window surround
+211 arched pediment
+212 pediment panel
+213 triangular pediment
+214 arched pediment
+215 decorative relief
+216 frieze
+217 pediment panel
+218 triangular pediment
+219 window lintel
+220 window surround
+221 arched pediment
+222 decorative relief
+223 frieze
+224 pediment panel
+225 window lintel
+226 window surround
+227 triangular pediment
+228 window frame
+229 window frame
+230 window surround
+231 arched pediment
+232 decorative relief
+233 frieze
+234 pediment panel
+235 triangular pediment
+236 window lintel
+237 window frame
+238 window
+239 window
+240 window pane
+241 window pane
+242 window
+243 window pane
+244 window frame
+245 window frame
+246 window
+247 window pane
+248 window
+249 window pane
+250 window frame
+251 window frame
+252 window
+253 window pane
+254 window pane
+255 window pane
+256 window
+257 window pane
+258 window pane
+259 window frame
+260 window pane
+261 window pane
+262 window
+263 window pane
+264 window pane
+265 window pane
+266 window pane
+267 window pane
+268 window pane
+269 window pane
+270 cornice
+271 balcony
+272 balcony railing
+273 decorative relief
+274 frieze
+275 decorative relief
+276 frieze
+277 decorative relief
+278 frieze
+279 frieze
+280 window frame
+281 decorative relief
+282 window surround
+283 frieze
+284 decorative relief
+285 frieze
+286 decorative relief
+287 decorative relief
+288 arch
+289 arched pediment
+290 pediment panel
+291 triangular pediment
+292 window lintel
+293 window surround
+294 window surround
+295 frieze
+296 window frame
+297 decorative relief
+298 window frame
+299 arch
+300 arched pediment
+301 pediment panel
+302 triangular pediment
+303 window lintel
+304 window surround
+305 arch
+306 triangular pediment
+307 window lintel
+308 arched pediment
+309 pediment panel
+310 window surround
+311 window frame
+312 arch
+313 arched pediment
+314 pediment panel
+315 triangular pediment
+316 window lintel
+317 arch
+318 window surround
+319 window surround
+320 window lintel
+321 arch
+322 arched pediment
+323 pediment panel
+324 triangular pediment
+325 arch
+326 arched pediment
+327 window lintel
+328 window surround
+329 pediment panel
+330 triangular pediment
+331 window frame
+332 window surround
+333 arch
+334 window
+335 window frame
+336 window frame
+337 window
+338 window pane
+339 window surround
+340 window frame
+341 window
+342 frieze
+343 decorative relief
+344 window pane
+345 window
+346 window pane
+347 window frame
+348 window
+349 window pane
+350 window frame
+351 window frame
+352 window
+353 window pane
+354 window
+355 window pane
+356 window frame
+357 window
+358 window mullion
+359 window pane
+360 window pane
+361 window pane
+362 window pane
+363 window pane
+364 window pane
+365 window pane
+366 window pane
+367 window pane
+368 window pane
+369 window pane
+370 window pane
+371 window pane
+372 window pane
+373 window pane
+374 window sill
+375 window sill
+376 first floor facade
+377 ground floor facade
+378 balcony handrail
+379 balcony
+380 balcony railing
+381 decorative relief
+382 first floor facade
+383 flag
+384 ground floor facade
+385 decorative relief
+386 frieze
+387 decorative relief
+388 decorative relief
+389 arch
+390 decorative relief
+391 shop sign
+392 rusticated masonry
+393 first floor facade
+394 ground floor facade
+395 window surround
+396 shop sign
+397 window surround
+398 window frame
+399 window
+400 window pane
+401 window frame
+402 shop sign
+403 window surround
+404 window
+405 window pane
+406 window surround
+407 window frame
+408 window
+409 window pane
+410 window frame
+411 window
+412 window pane
+413 flagpole
+414 window pane
+415 window
+416 window pane
+417 shopfront
+418 door
+419 window pane
+420 shop sign
+421 window pane
+422 door panel
+423 window mullion
+424 window pane
+425 window pane
+426 window pane
+427 window mullion
+428 window pane
+429 window mullion
+430 window mullion
+431 window pane
+432 window pane
+433 signpost
+434 traffic sign
+435 door
+436 poster case
+437 poster
+438 poster
+439 window sill
+440 window sill
+441 window sill
+442 window sill
+443 person
+444 person
+445 person
+446 pedestrian barrier
+447 graffiti
+448 wall vent
+449 window grille
+450 wall vent
+451 wall vent
+452 window grille
+453 wall vent
+454 window grille
+455 window grille
+456 asphalt
+457 sidewalk paving
+458 curb
+459 road marking
+(b) facade scene graph
+(c) flood image
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+does not reach
+does not reachdoes not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+floods driveway of
+floods driveway of
+floods driveway of
+floods driveway of
+partially inundates
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches foundation
+reaches foundation
+reaches foundation
+reaches foundation
+reaches foundation
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+1 floodwater
+2 house
+3 tree
+4 house
+5 house
+6 tree
+7 bush
+8 house
+9 tree
+10 car
+11 tree
+12 car
+13 bush
+14 house
+15 house
+16 car
+17 car
+18 bush
+19 fence
+20 bush
+21 bush
+22 house
+23 grass
+24 van
+25 bush
+26 house
+27 patio
+28 car
+29 bush
+30 swimming pool
+31 bush
+32 bush
+33 tree
+34 chair
+35 bush
+36 bush
+37 tree
+38 tree
+39 house
+40 bush
+41 tree
+42 bush
+43 streetlight
+44 house
+45 tree
+46 house
+47 house
+48 streetlight
+49 bush
+50 tree
+51 car
+52 tree
+53 house
+54 bush
+55 house
+56 bush
+57 bush
+58 bush
+59 tree
+60 bush
+61 tree
+62 streetlight
+63 tree
+64 bush
+65 car
+66 bush
+67 streetlight
+68 tree
+69 tree
+70 tree
+71 car
+72 house
+73 tree
+74 car
+75 house
+76 car
+77 house
+78 car
+79 tree
+80 house
+81 tree
+82 house
+83 tree
+84 tree
+85 car
+86 car
+87 car
+88 tree
+89 car
+90 car
+91 tree
+92 car
+93 tree
+94 house
+95 car
+96 tree
+97 tree
+98 house
+99 tree
+100 house
+101 bush
+102 tree
+103 tree
+104 tree
+105 tree
+106 swimming pool
+107 bush
+108 tree
+109 tree
+110 tree
+111 tree
+112 tree
+(d) flood scene graph
+Figure 5. Domain-specific usage with GPT-6.1 Sol and an open vo-
+cabulary on images from outside the benchmarks, with each scene
+graph drawn in the image plane. (a, b) A facade from eTRIMS [18]
+under a prompt focused on the facade composition, with 459 nodes
+and 794 relations. (c, d) An aerial image from FloodNet [30] under
+a prompt focused on the flooding, with 112 nodes and 111 relations.
+through a scale of predicates that the MLLM chose itself,
+such as does not reach, reaches base and reaches wheels.
+Even the default prompt yields 80 and 127 nodes for the
+two images (Sec. G). This level of detail, obtained without
+a single annotated facade or flood image, suggests uses in
+the reconstruction of 3D city models and in flood analysis
+for emergency response, where building architecture and
+aerial views differ between cities and a trained model may
+need new annotations for each. We ablate different system-
+prompting strategies for this setting in Sec. G.
+5. Conclusion
+We presented GeoSGG, a geometry-guided approach for
+open-vocabulary scene graph generation without task-
+specific training. Frozen foundation models propose the
+categories, segment them and predict the relations, while
+explicit operations compute everything that can be measured
+on the pixel masks. Geometry guides the MLLM before it
+answers, through disjoint regions, a marked image and pairs
+suggested from contact and size-relative gaps. A determin-
+istic graph stage then keeps one predicate per ordered pair
+and adds the converses of symmetric relations. With GPT-
+6.1 Sol, GeoSGG achieves 27.8 R@100 and 26.0 mR@100
+in SGDet on PSG, marking a new state of the art for task-
+8
+
+
+specific training-free approaches, 12.1 and 8.6 points above
+the previous best, and exceeds two of four approaches that
+fine-tune an MLLM on scene graphs. The suggested pairs
+alone add 2.9 points R@100 in PredCls, and PSG training
+statistics given as context in the system prompt raise SGDet
+to 32.3 R@100 without any weight update.
+While avoiding task-specific training,
+relying on
+frozen foundation models entails two practical trade-
+offs,
+namely
+that
+the
+strongest
+results
+require
+a
+commercial
+MLLM
+and
+that
+pretraining
+exposure
+to benchmark images cannot be ruled out (Sec. H).
+References
+[1] Lukas Arzoumanidis, Jannik Matijevic, and Youness De-
+hbi. Neurosymbolic Scene Graph Generation in the Open-
+Vocabulary Setting. In Workshop on Neuro-Symbolic Intel-
+ligence for LLMs and Autonomous Agents (NILA) at IJCAI-
+ECAI, pages 1–9, 2026. 1, 2, 6, 7, 12, 13, 15, 17, 22
+[2] Nicolas Carion, Laura Gustafson, Yuan-Ting Hu, Shoub-
+hik Debnath, Ronghang Hu, Didac Suris Coll-Vinent, Chai-
+tanya Ryali, Kalyan Vasudev Alwala, Haitham Khedr, An-
+drew Huang, Jie Lei, Tengyu Ma, Baishan Guo, Arpit Kalla,
+Markus Marks, Joseph Greer, Meng Wang, Peize Sun, Roman
+R¨adle, Triantafyllos Afouras, Effrosyni Mavroudi, Katherine
+Xu, Tsung-Han Wu, Yu Zhou, Liliane Momeni, Rishi Hazra,
+Shuangrui Ding, Sagar Vaze, Francois Porcher, Feng Li,
+Siyuan Li, Aishwarya Kamath, Ho Kei Cheng, Piotr Doll´ar,
+Nikhila Ravi, Kate Saenko, Pengchuan Zhang, and Christoph
+Feichtenhofer. SAM 3: Segment Anything with Concepts. In
+ICLR, pages 138846–138923, 2026. 2, 3
+[3] Laura A. Carlson and Eric S. Covey.
+How Far is Near?
+Inferring Distance from Spatial Descriptions. Language and
+Cognitive Processes, 20(5):617–631, 2005. 2, 4
+[4] Zuyao Chen, Jinlin Wu, Zhen Lei, Zhaoxiang Zhang, and
+Chang Wen Chen.
+Expanding Scene Graph Boundaries:
+Fully Open-vocabulary Scene Graph Generation via Visual-
+Concept Alignment and Retention. In ECCV, pages 108–124,
+2024. 1, 2
+[5] Zuyao Chen, Jinlin Wu, Zhen Lei, Marc Pollefeys, and
+Chang Wen Chen. Compile Scene Graphs with Reinforce-
+ment Learning. arXiv preprint arXiv:2504.13617, 2025. 1, 2,
+6, 7, 12
+[6] Yuren Cong, Michael Ying Yang, and Bodo Rosenhahn.
+RelTR: Relation Transformer for Scene Graph Generation.
+IEEE Transactions on Pattern Analysis and Machine Intelli-
+gence, 45(9):11169–11183, 2023. 2
+[7] Amartya Dutta, Kazi Sajeed Mehrab, Medha Sawhney, Abhi-
+lash Neog, Mridul Khurana, Sepideh Fatemi, Aanish Pradhan,
+M. Maruf, Ismini Lourentzou, Arka Daw, and Anuj Karpatne.
+Open World Scene Graph Generation using Vision Language
+Models. arXiv preprint arXiv:2506.08189, 2025. 1, 2, 6, 7,
+12
+[8] Jiaye Feng, Qixiang Yin, Yuankun Liu, Tong Mo, and Weip-
+ing Li. SGG-R3: From Next-Token Prediction to End-to-End
+Unbiased Scene Graph Generation. In Findings of ACL, pages
+19811–19830, 2026. 1, 2, 6, 7, 12
+[9] Klaus-Peter Gapp. Basic Meanings of Spatial Relations: Com-
+putation and Evaluation in 3D Space. In AAAI, pages 1393–
+1398, 1994. 2, 4
+[10] Martin Gebser, Roland Kaminski, Benjamin Kaufmann, and
+Torsten Schaub. Multi-shot ASP Solving with clingo. Theory
+and Practice of Logic Programming, 19(1):27–82, 2019. 5,
+13
+[11] Gemma Team. Gemma 4 Technical Report. arXiv preprint
+arXiv:2607.02770, 2026. 6
+[12] Zeeshan Hayder and Xuming He. DSGG: Dense Relation
+Transformer for an End-to-End Scene Graph Generation. In
+CVPR, pages 28317–28326, 2024. 2, 6, 12
+[13] Marcel Hildebrandt, Hang Li, Rajat Koner, Volker Tresp, and
+Stephan G¨unnemann. Scene Graph Reasoning for Visual
+Question Answering. arXiv preprint arXiv:2007.01072, 2020.
+1
+[14] Kibum Kim, Kanghoon Yoon, Jaehyeong Jeon, Yeonjun
+In, Jinyoung Moon, Donghyun Kim, and Chanyoung Park.
+LLM4SGG: Large Language Models for Weakly Supervised
+Scene Graph Generation. In CVPR, pages 28306–28316,
+2024. 1, 2
+[15] Alexander Kirillov, Ross Girshick, Kaiming He, and Piotr
+Doll´ar. Panoptic Feature Pyramid Networks. In CVPR, pages
+6399–6408, 2019. 4
+[16] Alexander Kirillov, Kaiming He, Ross Girshick, Carsten
+Rother, and Piotr Doll´ar. Panoptic Segmentation. In CVPR,
+pages 9404–9413, 2019. 3, 6
+[17] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Doll´ar, and Ross
+Girshick. Segment Anything. In ICCV, pages 3992–4003,
+2023. 2
+[18] Filip Korˇc and Wolfgang F¨orstner. eTRIMS Image Database
+for Interpreting Images of Man-Made Scenes. Technical
+Report TR-IGG-P-2009-01, Dept. of Photogrammetry, Uni-
+versity of Bonn, 2009. 8, 21, 23
+[19] Ranjay Krishna, Yuke Zhu, Oliver Groth, Justin Johnson,
+Kenji Hata, Joshua Kravitz, Stephanie Chen, Yannis Kalan-
+tidis, Li-Jia Li, David A. Shamma, Michael S. Bernstein, and
+Li Fei-Fei. Visual Genome: Connecting Language and Vision
+Using Crowdsourced Dense Image Annotations. IJCV, 123
+(1):32–73, 2017. 1, 6
+[20] Rongjie Li, Songyang Zhang, Dahua Lin, Kai Chen, and
+Xuming He. From Pixels to Graphs: Open-Vocabulary Scene
+Graph Generation with Vision-Language Models. In CVPR,
+pages 28076–28086, 2024. 1, 2, 12
+[21] Haotong Lin, Sili Chen, Junhao Liew, Donny Y. Chen,
+Zhenyu Li, Guang Shi, Jiashi Feng, and Bingyi Kang. Depth
+Anything 3: Recovering the Visual Space from Any Views.
+arXiv preprint arXiv:2511.10647, 2025. 8, 16
+[22] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C. Lawrence
+Zitnick. Microsoft COCO: Common Objects in Context. In
+ECCV, pages 740–755, 2014. 6
+[23] Xin Lin, Changxing Ding, Jinquan Zeng, and Dacheng Tao.
+GPS-Net: Graph Property Sensing Network for Scene Graph
+Generation. In CVPR, 2020. 2, 12
+9
+
+
+[24] Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao
+Zhang, Jie Yang, Qing Jiang, Chunyuan Li, Jianwei Yang,
+Hang Su, Jun Zhu, and Lei Zhang. Grounding DINO: Marry-
+ing DINO with Grounded Pre-Training for Open-Set Object
+Detection. In ECCV, 2024. 2
+[25] Tao Liu, Rongjie Li, Chongyu Wang, and Xuming He.
+Relation-aware Hierarchical Prompt for Open-vocabulary
+Scene Graph Generation. In AAAI, pages 5576–5584, 2025.
+1, 2
+[26] Julian Lorenz, Alexander Pest, Daniel Kienzle, Katja Ludwig,
+and Rainer Lienhart. A Fair Ranking and New Model for
+Panoptic Scene Graph Generation. In ECCV, pages 148–164,
+2024. 6, 12
+[27] OpenAI. Introducing GPT-6.1 Sol. https://openai.
+com/index/introducing-gpt-6-1-sol/, 2026. 6
+[28] Qwen Team. Qwen3.6-35B-A3B: Agentic Coding Power,
+Now Open to All.
+https://qwen.ai/blog?id=
+qwen3.6-35b-a3b, 2026. 6
+[29] Qwen Team.
+Qwen3.8-27B.
+Model card, https://
+huggingface.co/Qwen/Qwen3.8-27B, 2026. 6
+[30] Maryam Rahnemoonfar, Tashnim Chowdhury, Argho Sarkar,
+Debvrat Varshney, Masoud Yari, and Robin Roberson Murphy.
+FloodNet: A High Resolution Aerial Imagery Dataset for Post
+Flood Scene Understanding. IEEE Access, 9:89644–89654,
+2021. 8, 21, 23
+[31] David A. Randell, Zhan Cui, and Anthony G. Cohn. A Spatial
+Logic Based on Regions and Connection. In Proceedings of
+the 3rd International Conference on Knowledge Representa-
+tion and Reasoning (KR), pages 165–176, 1992. 2
+[32] Tianhe Ren, Shilong Liu, Ailing Zeng, Jing Lin, Kunchang Li,
+He Cao, Jiayu Chen, Xinyu Huang, Yukang Chen, Feng Yan,
+Zhaoyang Zeng, Hao Zhang, Feng Li, Jie Yang, Hongyang
+Li, Qing Jiang, and Lei Zhang. Grounded SAM: Assembling
+Open-World Models for Diverse Visual Tasks. arXiv preprint
+arXiv:2401.14159, 2024. 2
+[33] Kunal Pratap Singh, Jordi Salvador, Luca Weihs, and Anirud-
+dha Kembhavi. Scene Graph Contrastive Learning for Em-
+bodied Navigation. In ICCV, pages 10884–10894, 2023. 1
+[34] Kaihua Tang, Hanwang Zhang, Baoyuan Wu, Wenhan Luo,
+and Wei Liu. Learning to Compose Dynamic Tree Structures
+for Visual Contexts. In CVPR, pages 6619–6628, 2019. 1, 2,
+12
+[35] Jinghao Wang, Zhengyu Wen, Xiangtai Li, Zujin Guo,
+Jingkang Yang, and Ziwei Liu. Pair then Relation: Pair-Net
+for Panoptic Scene Graph Generation. IEEE Transactions
+on Pattern Analysis and Machine Intelligence, 46(12):10452–
+10465, 2024. 2, 6, 12
+[36] Weiyun Wang, Yiming Ren, Haowen Luo, Tiantong Li,
+Chenxiang Yan, Zhe Chen, Wenhai Wang, Qingyun Li, Lewei
+Lu, Xizhou Zhu, Yu Qiao, and Jifeng Dai. The All-Seeing
+Project V2: Towards General Relation Comprehension of the
+Open World. In ECCV, 2024. 1, 2, 6, 7, 12
+[37] Shengqiong Wu, Hao Fei, and Tat-Seng Chua. Universal
+Scene Graph Generation. In CVPR, pages 14158–14168,
+2025. 2, 6, 12
+[38] Danfei Xu, Yuke Zhu, Christopher B. Choy, and Li Fei-Fei.
+Scene Graph Generation by Iterative Message Passing. In
+CVPR, pages 5410–5419, 2017. 1, 2, 6, 12
+[39] Mingjie Xu, Mengyang Wu, Yuzhi Zhao, Jason Chun Lok Li,
+and Weifeng Ou. LLaVA-SpaceSGG: Visual Instruct Tuning
+for Open-Vocabulary Scene Graph Generation with Enhanced
+Spatial Relations. In WACV, pages 6362–6372, 2025. 1, 2, 6,
+7, 12
+[40] Jingkang Yang, Yi Zhe Ang, Zujin Guo, Kaiyang Zhou,
+Wayne Zhang, and Ziwei Liu. Panoptic Scene Graph Genera-
+tion. In ECCV, pages 178–196, 2022. 1, 2, 6, 12
+[41] Jianwei Yang, Hao Zhang, Feng Li, Xueyan Zou, Chunyuan
+Li, and Jianfeng Gao. Set-of-Mark Prompting Unleashes
+Extraordinary Visual Grounding in GPT-4V. arXiv preprint
+arXiv:2310.11441, 2023. 2, 4, 14
+[42] Xu Yang, Kaihua Tang, Hanwang Zhang, and Jianfei Cai.
+Auto-Encoding Scene Graphs for Image Captioning. In CVPR,
+2019. 1
+[43] Rowan Zellers, Mark Yatskar, Sam Thomson, and Yejin Choi.
+Neural Motifs: Scene Graph Parsing with Global Context. In
+CVPR, pages 5831–5840, 2018. 1, 2, 12
+[44] Zijian Zhou, Miaojing Shi, and Holger Caesar. HiLo: Exploit-
+ing High Low Frequency Relations for Unbiased Panoptic
+Scene Graph Generation. In ICCV, 2023. 2, 6, 12
+[45] Zijian Zhou, Zheng Zhu, Holger Caesar, and Miaojing Shi.
+OpenPSG: Open-set Panoptic Scene Graph Generation via
+Large Multimodal Models. In ECCV, 2024. 1, 2, 6, 12
+10
+
+
+Geometry-Guided Relational Reasoning for Open-Vocabulary Scene Graph
+Generation
+Supplementary Material
+This supplement gives the full comparison on PSG
+(Sec. A), details of the evaluation (Sec. B) and of the imple-
+mentation (Sec. C), the comparisons made during develop-
+ment (Sec. D), two extensions that we studied and did not
+keep (Sec. E), further results (Sec. F), examples without a
+benchmark vocabulary (Sec. G) and a note on benchmark
+exposure (Sec. H).
+A. Full comparison on PSG
+Table S1 extends Tab. 1 with the supervised specialist mod-
+els, grouped as in Sec. 4.2. Only the first group of approaches
+fits no parameter to scene graph annotations. The other
+groups, the fine-tuned MLLMs and the supervised special-
+ists with a closed or an open vocabulary, are trained on such
+annotations, either by fine-tuning a general MLLM or by
+training a model built for the task.
+In line with the main paper, within the training-free group
+GeoSGG is ahead of all earlier approaches, although it is
+matched on masks and they are matched on bounding boxes.
+The supervised groups contain both models that GeoSGG
+surpasses in mean recall and models that are far ahead, with
+up to 50.1 mR@100 in SGDet. In PredCls, GeoSGG with
+Qwen 3.8 or GPT-6.1 Sol exceeds the mR@100 of all four
+classical models that report this task, and with GPT-6.1 Sol
+it stays below MOTIFS and VCTree in R@100 by about 4
+points. The fine-tuned MLLMs span the whole range, from
+ASMv2 and LLaVA-SpaceSGG, which are tuned on general
+relation corpora and lie below GeoSGG, to R1-SGG and
+SGG-R3, which are tuned on PSG training graphs and lie at
+the level of the best approaches.
+11
+
+
+Table S1. Full comparison on PSG in percent, with PredCls and SGDet side by side and the approaches grouped by vocabulary and training.
+R is recall and mR is mean recall over the predicate classes. A dash means not reported, and a paper that gives a single K appears under
+K = 100. Bold marks the best value among the rows that are matched on masks on the PSG test split. The values of IMP, MOTIFS, VCTree,
+GPS-Net, PSGTR and PSGFormer are those of the PSG benchmark paper [40]. Trained rows may rank several predicates per object pair,
+while GeoSGG keeps one [26]. b Matched on boxes. v Validation split. t Test set of its own split with 1,000 images. r As reported by Feng et
+al. [8]. k K not stated.
+Predicate Classification (PredCls)
+Scene Graph Detection (SGDet)
+Approach
+R@20 R@50 R@100 mR@20 mR@50 mR@100
+R@20 R@50 R@100 mR@20 mR@50 mR@100
+Multimodal LLMs, no supervised fine-tuning on scene graph annotations
+Qwen2-VL 7B, untuned [5]b,k
+–
+–
+–
+–
+–
+–
+–
+–
+3.18
+–
+–
+4.33
+OwSGG, Qwen2-VL 72B [7]b,v
+–
+–
+–
+–
+–
+–
+7.36
+10.68
+13.98
+7.22
+10.49
+13.67
+Qwen2.5-VL 32B, untuned [8]b
+–
+–
+–
+–
+–
+–
+–
+–
+15.69
+–
+–
+17.38
+NeuroSGG, Gemma 4 31B [1]
+24.3
+24.5
+24.5
+14.2
+14.3
+14.3
+12.7
+12.7
+12.7
+9.0
+9.0
+9.0
+NeuroSGG, Qwen 3.6 35B [1]
+30.3
+30.5
+30.5
+20.5
+20.6
+20.6
+15.7
+15.7
+15.7
+12.3
+12.3
+12.3
+GeoSGG, Gemma 4 31B (ours)
+35.47
+38.31
+38.38
+16.16
+17.20
+17.22
+19.60
+20.13
+20.16
+9.99
+10.17
+10.17
+GeoSGG, Qwen 3.8 27B (ours)
+39.43
+40.30
+40.31
+27.68
+28.03
+28.03
+21.82
+22.02
+22.03
+19.25
+19.35
+19.35
+GeoSGG, GPT-6.1 Sol (ours)
+40.90
+46.99
+48.25
+28.74
+35.53
+37.62
+25.15
+27.51
+27.78
+23.77
+25.89
+26.02
+Multimodal LLMs, supervised fine-tuning on scene graph annotations
+ASMv2 13B [36]b,r
+–
+–
+–
+–
+–
+–
+–
+–
+14.80
+–
+–
+11.80
+LLaVA-SpaceSGG 13B [39]b,r
+–
+–
+–
+–
+–
+–
+–
+–
+15.40
+–
+–
+13.20
+R1-SGG 7B [5]b,k
+–
+–
+–
+–
+–
+–
+–
+–
+43.48
+–
+–
+33.71
+SGG-R3 3B [8]b
+–
+–
+–
+–
+–
+–
+–
+–
+52.49
+–
+–
+44.30
+Closed vocabulary, supervised training on PSG
+IMP [38]
+31.90
+36.80
+38.90
+9.55
+10.90
+11.60
+16.50
+18.20
+18.60
+6.52
+7.05
+7.23
+MOTIFS [43]
+44.90
+50.40
+52.40
+20.20
+22.10
+22.90
+20.00
+21.70
+22.00
+9.10
+9.57
+9.69
+VCTree [34]
+45.30
+50.80
+52.70
+20.50
+22.60
+23.30
+20.60
+22.10
+22.50
+9.70
+10.20
+10.20
+GPS-Net [23]
+31.50
+39.90
+44.70
+13.20
+16.40
+18.30
+17.80
+19.60
+20.10
+7.03
+7.49
+7.67
+PSGTR [40]
+–
+–
+–
+–
+–
+–
+28.40
+34.40
+36.30
+16.60
+20.80
+22.10
+PSGFormer [40]
+–
+–
+–
+–
+–
+–
+18.00
+19.60
+20.10
+14.80
+17.00
+17.60
+Pair-Net, ResNet-50 [35]
+–
+–
+–
+–
+–
+–
+29.60
+35.60
+39.60
+24.70
+28.50
+30.60
+HiLo, ResNet-50 [44]
+–
+–
+–
+–
+–
+–
+34.10
+40.70
+43.00
+23.70
+30.30
+33.10
+DSGG, ResNet-50 [12]
+–
+–
+–
+–
+–
+–
+32.70
+42.80
+50.00
+30.80
+38.80
+43.40
+USG-Par, PSG only, OpenCLIP [37]
+–
+–
+–
+–
+–
+–
+35.70
+44.60
+51.30
+29.90
+40.90
+42.70
+Open vocabulary, supervised training on PSG
+PGSG [20]b,t
+–
+–
+–
+–
+–
+–
+–
+32.70
+33.40
+–
+20.90
+22.10
+OpenPSG, trained on base relations [45]
+45.10
+55.50
+61.50
+29.10
+38.70
+46.00
+25.90
+31.60
+36.70
+20.90
+24.00
+25.40
+OpenPSG, closed set [45]
+55.10
+70.60
+79.30
+39.20
+53.80
+63.80
+38.10
+46.80
+52.00
+32.30
+40.90
+50.10
+B. Evaluation details
+Two evaluators. We score the same predictions with two
+evaluators, the official PSG evaluator from the code base of
+the PSG benchmark [40], because published PSG results use
+it, and with Fair PSGG [26], which matches each annotated
+entity to at most one predicted node and thus removes credit
+for duplicate masks. Since the regions of GeoSGG are dis-
+joint, this changes little (Tab. S2). The two evaluators also
+differ in how they count annotated relations that are listed
+twice, in whether an IoU of exactly 0.5 counts, and in how
+they order relations with equal scores.
+Test split and failures. The PSG test split has 2,186 entries
+for 2,170 images (16 images appear twice with separate anno-
+tations), of which the 2,177 entries with annotated relations
+are scored. Each image is run once, and an image whose pro-
+posal call or relation call fails after the single repair request,
+or runs into the timeout, has no graph and counts as zero.
+Table S2. GeoSGG on the PSG test split under two evaluators, as
+R@100 / mR@100 in percent.
+Task
+Backbone
+PSG evaluator
+Fair PSGG
+PredCls
+GPT-6.1 Sol
+48.25 / 37.62
+48.89 / 37.63
+PredCls
+Qwen 3.8 27B
+40.31 / 28.03
+41.02 / 28.04
+PredCls
+Gemma 4 31B
+38.38 / 17.22
+39.01 / 17.22
+SGDet
+GPT-6.1 Sol
+27.78 / 26.02
+28.39 / 26.03
+SGDet
+Qwen 3.8 27B
+22.03 / 19.35
+22.68 / 19.35
+SGDet
+Gemma 4 31B
+20.16 / 10.17
+20.67 / 10.18
+This happened only with Gemma 4, for 14 images in SGDet
+and 14 images in PredCls, while Qwen 3.8 and GPT-6.1 Sol
+completed every image in both tasks. A completed image
+can still have an empty graph, either because SAM 3 found
+no object or because the MLLM stated no relation, which
+occurs only in SGDet. Together with the failed images, 38
+12
+
+
+images have no relation with Gemma 4, 15 with Qwen 3.8
+and 9 with GPT-6.1 Sol, which is less than 2 % of the test
+entries in every run.
+Ranking of derived relations. Relations that the symme-
+try closure adds rank after all stated relations of an image
+(Sec. 3.4). We introduced this rule after the first test run,
+GPT-6.1 Sol in SGDet, for the conceptual reason that an
+inferred converse should not take one of the top K places
+from a relation that the model stated. The rule changes only
+the order in which the relations of a graph are written out,
+not what the model states. Among themselves, the derived
+relations keep the order of the relations they come from. A
+derived relation can therefore only take a place among the
+first K that no stated relation needs, and the closure cannot
+lower recall or mean recall at any K. This holds for every
+final run, where no image, cutoff or predicate scores lower
+with the closure. On that initial run it raised R@100 from
+27.68 to 27.78 and mR@100 from 25.81 to 26.02. All other
+runs were exported with the rule from the start.
+Decoding. On PSG the two local backbones decode at tem-
+perature 0 without a fixed seed, and GPT-6.1 Sol uses the
+default settings of its provider with the highest reasoning
+effort and an output limit of 64,000 tokens. To measure the
+variation between runs, the final prompt was repeated five
+times with Qwen 3.8 in PredCls on the 400 development
+images, with the model unloaded before each run and loaded
+again by its first request. All five runs completed every image
+at the first attempt and gave the same scores, 42.79 R@100
+and 21.40 mR@100, with the same 820,413 output tokens.
+The answers were identical for 399 of the 400 images, and
+the one difference is a single confidence of 0.7 instead of 0.8
+in an image with 18 relations, which cannot change a score.
+With the server and settings of the final runs, the local runs
+are therefore reproducible.
+VG150. The VG150 runs use SGDet on the 3,000 images of
+the VG150 test split with the subset used by NeuroSGG [1].
+A predicted relation matches when its three labels agree
+and the boxes around both masks overlap the annotated
+boxes with an IoU of at least 0.5. In a check on 100 VG150
+images of the subset used by NeuroSGG [1] at temperature
+0, Qwen 3.6 fell into repetition loops until the timeout on 19
+of them, and on the full test subset raising the temperature to
+1 reduced such loops to 1. Table S3 lists all VG150 results.
+Table S3. VG150 results in SGDet on the same 3,000 test images,
+in percent.
+Approach
+Backbone
+R@100
+mR@100
+NeuroSGG [1]
+Gemma 4 31B
+3.94
+2.72
+NeuroSGG [1]
+Qwen 3.6 35B
+4.12
+2.66
+GeoSGG
+Gemma 4 31B
+7.48
+5.39
+GeoSGG
+Qwen 3.6 35B
+5.90
+5.58
+GeoSGG
+Qwen 3.8 27B
+8.66
+6.25
+C. Implementation details
+Stages in detail. Figures S1 to S3 show the three stages of
+Fig. 2 in more detail.
+Constants. Table S4 lists all constants of the approach,
+which were set by hand, kept fixed for all vocabularies and
+backbones and never fitted to scene graph annotations. The
+score threshold of SAM 3 was chosen on the development
+set, where 0.5 gave the highest node F1 among the thresh-
+olds from 0.1 to 0.5 (Tab. S10, ablation study) and coincides
+with the default of the official implementation. Lower thresh-
+olds raise node recall by up to 2.6 points and the share of
+annotated relations with both endpoints matched by up to
+2.7 points, but cost up to 30 points of node precision, and
+higher thresholds were not run. The mask threshold stays
+at the SAM 3 default of 0.5 and was not tuned, since it
+sets how far a mask extends and not whether an object is
+found. A minimum area of 50 or 100 pixels removed anno-
+tated matches, where varying the minimum area and the two
+duplicate thresholds barely changed node F1.
+Symmetry closure. The converses of Eq. (7) are derived by
+an answer set program in clingo [10] with the two rules
+asserted(A,P,B) :- edge(_,A,P,B).
+converse(E,B,P,A) :- edge(E,A,P,B),
+symmetric(P), A != B,
+not asserted(B,P,A).
+The facts edge hold the stated relations with their identifiers,
+and symmetric holds the declared symmetric predicates
+of the vocabulary. A derived converse is added to the graph
+only if the model stated no relation on its ordered pair.
+Queries for composite labels. PSG stuff labels are identi-
+fiers and not phrases that a segmenter understands. SAM 3
+finds nothing for sky-other-merged but finds the sky for sky.
+Each such label is therefore queried by an everyday name, for
+example wooden floor for floor-wood, window for window-
+other and building for building-other-merged. The clipped
+VG150 labels jean, pant and short are queried as jeans, pants
+and shorts, while the node always keeps the original label.
+Relation prompt. The system prompt of the PSG relation
+prompt reads as follows, in the form that Sec. 3.3 describes.
+13
+
+
+Candidates
+SAM 3 masks and scores
+Filtering
+Score and area
+Thing labels
+Drop duplicates
+Stuff labels
+Unite fragments
+Nodes per label
+Overlaps remain
+Processing order
+Things first, smaller things first
+Pixel ownership
+Kept if half remains
+Measurement
+Box and area
+Canonical nodes
+Fixed regions
+VG150
+Within each label
+Region preparation (PSG and open)
+Figure S1. Canonicalization, step 3 of GeoSGG, from the can-
+didates of SAM 3 to the canonical nodes. It first processes each
+label separately and then prepares the regions of the retained nodes.
+The right column shows the region preparation of PSG and of the
+open-vocabulary setting, while VG150 keeps overlapping regions.
+In PredCls the annotated segments replace the node stage. Colors
+denote neural prediction (blue), explicit operation (gray), logical
+derivation (orange), and input/output (teal).
+Canonical nodes
+From step 3
+Numbering
+Reading order
+Marked image
+Fill + number tags
+Object list
+Number, label, type
+Spatial facts
+Contact + gap
+Suggested pairs
+Touching + nearest
+Predicate list
+If given
+System prompt
+Rules + predicates
+Relation answer
+With confidences
+Relation prediction
+MLLM
+Relation prompt
+Image + system
+and user prompt
+Image marking (step 4)
+Prompt preparation
+(step 5)
+Relation prediction (step 6)
+Figure S2. The relation prompt, steps 4 to 6 of GeoSGG. Explicit
+steps number the canonical nodes and turn them into the marked
+image [41], the object list and the suggested pairs, which enter
+one prompt to the MLLM together with the system prompt. The
+system prompt lists the predicates of the vocabulary, except in the
+open-vocabulary setting, where the MLLM names relations freely.
+Colors denote neural prediction (blue), explicit operation (gray),
+and input/output (teal).
+The reported runs listed two further fields for each object,
+bbox xyxy (the box) and centroid xy (the center of the re-
+gion), which the system prompt explained at the end of its
+paragraph on the object list. Text in angle brackets is filled
+in by the code.
+You describe how the numbered objects in an image relate to
+each other.
+The image shows the objects that were found in it. ⟨description
+of the marks⟩The colours only mark the objects; they are not
+Numbered nodes
+Regions + scores
+Relation answer
+From step 6
+Answer check
+Format + references
+Predicate selection
+One per ordered pair
+Repair request
+One new MLLM call
+Terminal failure
+No graph
+Scored
+Scene Graph
+Ranking
+Score product
+Symmetry closure
+Declared converses
+invalid
+new answer
+invalid again
+open vocabulary
+Graph assembly (step 7)
+Closure (step 8) and ranking (step 9)
+Figure S3. Steps 7 to 9 of the approach, from the answer to the
+scored graph. An invalid answer gets one repair request, and a
+second failure leaves the image without a graph. The symmetry
+closure adds converses only for the predicates that a vocabulary de-
+clares symmetric, so the open-vocabulary setting skips it. Derived
+relations rank after every stated relation. Colors denote neural pre-
+diction (blue), explicit operation (gray), logical derivation (orange),
+terminal failure (bordeaux red) and input/output (teal).
+Table S4. Constants of GeoSGG.
+Constant
+Value
+SAM 3 score threshold
+0.5
+Mask probability threshold
+0.5
+Minimum mask area
+25 pixels
+Duplicate IoU, Eq. (1)
+0.55
+Duplicate containment, Eq. (1)
+0.85
+Kept share of a mask, half rule
+0.5
+Fill opacity of the marks
+20 %
+Contact distance
+1.5 pixels
+Bounds of the gap γ for near and far
+1 and 2
+Repair requests per call
+1
+Request timeout, local models
+300 s
+Request timeout, GPT-6.1 Sol
+1,800 s
+the objects’ real colours.
+Each object in the object list has: object id, the number on
+the object’s tag; label, what the object is; node type, thing (a
+separate object) or stuff (a region without a count).
+Allowed predicates: ⟨the 56 PSG predicates⟩
+Rules:
+– A relation reads as a sentence: subject, predicate, object. Di-
+rection matters.
+– Use only the object ids in the object list, and never relate an
+object to itself.
+– Consider every pair, including pairs with background regions.
+– Use only the allowed predicates, exactly as written.
+– confidence (0.0 to 1.0): how sure you are that the relation
+holds.
+– evidence: a few words on what in the image shows the rela-
+tion.
+14
+
+
+– predicate vocabulary: every predicate you used, once each.
+– Give at most one relation per ordered pair (subject, object):
+the most specific allowed predicate that the image shows; use
+a more general one only if the image does not show a more
+specific one.
+– List every relation the image shows. Leave out pairs whose
+relation the image does not show. If there is none, return an
+empty relations list.
+Answer format: ⟨JSON schema⟩
+The user prompt holds the object list, the suggested pairs
+of Fig. 4d and the following two sentences. “The lists above
+cannot show every related pair: they hold only pairs whose
+regions meet and each object’s nearest neighbour. Check
+the image for relations between objects that are not listed,
+and include them.” It closes with the task in one line. In the
+open-vocabulary setting the same prompts are used without
+the predicate list, and the rule on predicates asks for short
+lowercase predicates instead.
+D. Ablations and development comparisons
+Ablations on the test split. Tables S5 and S6 give the
+ablations of Tab. 3 with all cutoffs, on the PSG test split
+with the official evaluator, scoring the 2,177 entries with
+annotated relations and counting a missing or empty graph
+as zero. Each difference comes with its 95 % confidence
+interval over the test images, the range in which it would
+be expected to lie if other test images had been drawn. The
+intervals come from a paired percentile bootstrap over the
+test entries with 10,000 resamples and a fixed seed. Each
+resample draws entries with replacement and uses the same
+draw for both runs, and mean recall is recomputed from
+the per-predicate hits and counts of the drawn entries. The
+intervals cover the choice of test images and not the variation
+between runs (Sec. B). The run without suggested pairs
+removes the block of suggested pairs and the two sentences
+on the incomplete lists from the user prompt, and keeps
+the system prompt, the image and the answer format of the
+final prompt. Of the 13,322 annotated triplets, 89.9 % lie
+on suggested pairs. Showing the pairs matches 416 more
+triplets on these pairs and 5 fewer on all other pairs. The
+symmetry closure is measured on the saved graphs of the
+final runs, scored once with and once without the derived
+converses, so no model is called again. No image has a lower
+recall with the closure at any K.
+SGDet without category proposal. In this run the category
+proposal is skipped, and SAM 3 is queried with all 133 PSG
+labels on every image, while the relation prompt stays the
+final one. With Qwen 3.8 in SGDet on the full test split,
+R@100 rises by 2.22 points and mR@100 by 0.40 points,
+whose interval includes zero (Tab. S7). The graphs hold 16.0
+relations on average, against 14.3 in the final run. Querying
+SAM 3 directly thus gives a higher recall, but it needs a fixed
+list of labels and finds only objects that one of these labels
+names and are contained in a training dataset. The category
+proposal is what lets the approach work on images without
+a given label list, so we keep it. The result comes from a
+single run on one backbone. The nodes differ between the
+two runs, so the bootstrap pairs the runs by image.
+PSG-informed prompt. The PSG-informed runs add text to
+the relation prompt that is computed once from the 46,163
+entries of the PSG training split outside the development set,
+so that neither the test split nor the development images are
+read. For each predicate, the system prompt gives its share
+of all annotated relations, the share of its relations between
+regions that meet, and its most frequent subject and object
+labels, for example “on (20 %; 89 %): cup > dining table,
+skis > snow, surfboard > sea, car > road”. The user prompt
+adds that 10 % of the annotated training relations lie between
+objects that the lists of suggested pairs do not pair, names the
+predicates for which this happens most often, led by about to
+hit, looking at and pulling, and asks the model to check the
+image for them. The objects and masks are the saved nodes
+of the final runs. The rest of the prompt and all steps after
+the relation stage are unchanged, and no weight is updated.
+The text is the same for every image and was fixed before the
+runs. Table S8 lists the results for Qwen 3.8 and GPT-6.1 Sol,
+as there is no PSG-informed run with Gemma 4. Each run
+was made once and at another time than the final run of the
+same backbone. For Qwen 3.8, repeated runs with the same
+settings gave identical scores (Sec. B), so its difference to
+the final run comes from the prompt, while the difference for
+GPT-6.1 Sol, which decodes at the default temperature of
+its provider, may also contain variation between runs. The
+gains concentrate on few predicates, with the recall of over
+at K = 100 rising by 14.81 to 36.81 points and playing,
+which the final runs never match, reaching 29.20 to 32.53 %,
+while the recall of riding falls by 9.29 to 14.35 points.
+Comparisons on the development set. Table S9 summa-
+rizes the comparisons on the development set of 400 PSG
+training images, which each changed one component. Com-
+parisons of the node stage ran in SGDet, and comparisons
+of the relation prompt ran in PredCls on the same nodes, so
+that only the prompt differed. Figure S4 shows the marking
+styles. The suggested pairs and the symmetry closure were
+ablated on the test split, please see above.
+Differences from NeuroSGG. Beyond the comparison with
+identical backbones in Sec. 4.4, Tab. S11 lists how GeoSGG
+and NeuroSGG [1] differ.
+E. Extensions studied and not kept
+Before the final prompt was fixed, we studied two extensions
+that add knowledge to the suggested pairs. Neither raised
+recall in any comparison, and both are off in GeoSGG. We
+15
+
+
+Table S5. Ablation of the suggested pairs, Qwen 3.8, PredCls, PSG test split, in percent and points. Relations per graph include the derived
+converses and are counted over all 2,186 entries.
+R@K
+mR@K
+Relations
+Run
+20
+50
+100
+20
+50
+100
+per graph
+Final
+39.43
+40.30
+40.31
+27.68
+28.03
+28.03
+14.37
+Without suggested pairs
+37.04
+37.38
+37.38
+26.34
+26.70
+26.70
+11.12
+Difference
+−2.39
+−2.92
+−2.93
+−1.34
+−1.34
+−1.34
+−3.25
+95 % interval
+[−3.05, −1.74]
+[−3.57, −2.26]
+[−3.57, −2.27]
+[−3.13, +0.46]
+[−3.21, +0.55]
+[−3.21, +0.55]
+Table S6. Contribution of the symmetry closure, in points, as the final graphs scored with the derived converses minus the same graphs
+scored without them, with the 95 % interval of ∆R@100.
+PredCls
+SGDet
+Backbone
+∆R@100
+∆mR@100
+∆R@100
+∆mR@100
+Gemma 4
++1.96 [+1.70, +2.24]
++0.28
++1.18 [+0.99, +1.38]
++0.16
+Qwen 3.8
++1.77 [+1.52, +2.03]
++0.24
++1.19 [+0.99, +1.39]
++0.17
+GPT-6.1 Sol +0.63 [+0.50, +0.78]
++0.10
++0.42 [+0.30, +0.54]
++0.06
+Table S7. SGDet on the PSG test split with Qwen 3.8, final approach against a run in which SAM 3 is queried with all 133 PSG labels
+instead of the proposed categories, in percent and points.
+R@K
+mR@K
+Run
+20
+50
+100
+20
+50
+100
+Final, with category proposal
+21.82
+22.02
+22.03
+19.25
+19.35
+19.35
+Without category proposal
+23.86
+24.22
+24.25
+19.61
+19.74
+19.74
+Difference
++2.05
++2.20
++2.22
++0.36
++0.39
++0.40
+95 % interval
+[+1.36, +2.74]
+[+1.51, +2.89]
+[+1.53, +2.91]
+[−2.00, +2.82]
+[−1.96, +2.86]
+[−1.96, +2.86]
+Table S8. Final and PSG-informed runs on the PSG test split, in percent. The PSG-informed prompt is not part of GeoSGG.
+R@K
+mR@K
+Task
+Backbone
+Prompt
+20
+50
+100
+20
+50
+100
+PredCls Qwen 3.8
+Final
+39.43 40.30 40.31 27.68 28.03 28.03
+PSG-informed 42.75 43.86 43.91 28.38 28.86 28.86
+GPT-6.1 Sol Final
+40.90 46.99 48.25 28.74 35.53 37.62
+PSG-informed 45.04 52.33 54.15 32.12 39.83 41.72
+SGDet
+Qwen 3.8
+Final
+21.82 22.02 22.03 19.25 19.35 19.35
+PSG-informed 23.97 24.31 24.32 19.54 19.73 19.73
+GPT-6.1 Sol Final
+25.15 27.51 27.78 23.77 25.89 26.02
+PSG-informed 28.19 31.81 32.32 25.61 29.30 29.64
+report them because they delimit what explicit knowledge
+adds on top of contact and gap.
+Direction and depth notes. Each suggested pair received
+a note on where one region lies relative to the other. In
+the image plane, the extreme pixels of a region B cut the
+image into nine tiles, and a region A is assigned to a tile
+when more than half of it lies there (Fig. S5). A monocular
+depth map [21] adds whether A is nearer than B, within the
+depth range of B or farther than B, which gives 27 positions.
+The notes changed which predicates the MLLM chose, for
+example with Qwen 3.8, where the statements of in front of
+rose from 998 to 1,230, but recall did not change.
+Category hints. Two tables sort the object classes into
+groups (animate, holdable, rideable, wearable, rests on, sup-
+ports) and the predicates into families (support, riding, han-
+dling, wearing). The tables were elicited from the MLLM
+16
+
+
+Table S9. Comparisons on the development set. Each row changes one component of the approach.
+Component
+Compared
+Finding
+Stuff nodes
+union of the fragments of a label against
+suppression of its overlapping masks
+node precision +16.87 and node recall +1.01 points for the union
+Marks
+five styles (Fig. S4)
+fill without outline is best, +3.00 points R@100 over fill with
+outline (Gemma 4, 291 held-out images)
+Category hints
+final prompt with and without hints
+no measurable difference in PredCls, −1.29 points R@100 in
+SGDet with Gemma 4 (compared after the scores were known)
+Direction
+and
+depth
+notes
+final prompt with and without notes
+recall unchanged, statements of in front of rise from 998 to 1,230
+with Qwen 3.8
+Category proposal
+labels chosen by the MLLM against query-
+ing all labels
+higher node precision and lower node recall for the MLLM choice
+Score threshold
+0.1 to 0.5
+0.5 gives the highest node F1 (Tab. S10)
+Minimum area
+25 against 50 and 100 pixels
+the larger values remove annotated matches
+Table S10. SAM 3 score threshold on the 400 images of the development set, with 4,646 annotated segments and 2,347 annotated relations.
+Nodes are counted after region preparation and matched to the annotated segments at a mask IoU of 0.5. Both endpoints is the share of
+annotated relations whose subject and object are both matched by a node, a measure of node coverage and not of relation prediction. Recall,
+precision, F1 and both endpoints in percent. The mask threshold is 0.5 in every row, and thresholds above 0.5 were not run. From matched
+nodes on, the best value of each column is in bold.
+Score threshold
+Predicted nodes
+Matched nodes
+Node recall
+Node precision
+Node F1
+Both endpoints
+0.1
+11,404
+2,914
+62.72
+25.55
+36.31
+53.30
+0.2
+8,177
+3,015
+64.89
+36.87
+47.02
+58.54
+0.3
+6,809
+3,014
+64.87
+44.26
+52.62
+58.50
+0.4
+5,929
+2,985
+64.25
+50.35
+56.45
+57.78
+0.5, final
+5,202
+2,892
+62.25
+55.59
+58.73
+55.86
+Table S11. Differences between GeoSGG and NeuroSGG.
+NeuroSGG [1]
+GeoSGG
+MLLM calls
+per image
+three (proposal, canonicalization, relations)
+two (proposal, relations)
+Category
+proposal
+free noun phrases, filtered afterwards
+visible things and stuff, chosen from the label lists if given
+Canonical-
+ization
+label map and thresholds set by the MLLM per image
+fixed rules, stuff union
+Regions
+overlapping instance masks
+disjoint, smaller things first, half rule
+Marks
+numbered bounding boxes
+mask fill with number tags
+Geometry
+box features after the answer, optional predicate filter
+mask contact and size-relative gap before the answer, as suggested
+pairs
+Predicates
+per pair
+all stated
+at most one per ordered pair
+Derivation
+none
+symmetry closure as an answer set program
+Ranking
+si c sj
+si c sj, derived relations last
+with yes-or-no questions and then frozen. Rules in clingo
+add a hint to a suggested pair, as a possibility and not as a
+claim, for example that riding is possible between a person
+and a skateboard, and where geometry can exclude a entire
+family of predicates (Fig. S6). The hints made no measur-
+able difference in PredCls, and in SGDet with Gemma 4 they
+lowered R@100 by 1.29 points, although this comparison
+was added after its scores were known.
+17
+
+
+(a) image
+(b) earlier style
+(c) fill with outline
+(d) outline
+(e) outline, stuff filled
+(f) fill without outline
+Figure S4. The marking styles compared, (a) on a crop of an image
+of Fig. 3. (b) An earlier style with a light fill, a wide outline and
+tags that carry number and label. (c) Fill with outline. (d) Outline
+alone. (e) Outlines with the stuff regions filled. (f) Fill without
+outline, the style of GeoSGG.
+NW
+N
+NE
+W
+E
+SW
+S
+SE
+B
+A
+(a) nine tiles around B
+A
+B
+Nearer than B
+Within B’s depth range
+Farther than B
+Reference B
+Middle depth layer
+(b) adding depth, 27 cells
+Figure S5. The direction cube of the studied extension. (a) The
+extreme pixels of B cut the image into nine tiles. (b) Depth splits
+each tile into nearer than B, within the depth range of B and farther
+than B, which gives 27 positions of A relative to B. The cube
+describes A relative to B qualitatively and is not a 3D reconstruction.
+It is not part of GeoSGG.
+(a) riding, support
+(b) handling
+(c) handling, riding,
+support
+person
+skateboard
+Figure S6. Rules of the studied extension that exclude predicate
+families from geometry, on three pairs of a person and a skateboard
+in PredCls. The bottom row shows the two annotated masks with
+their boxes and the families that remain for the pair. (a) 63 % of the
+board lies below the box of the person, which excludes handling.
+(b) The person lies 84 % below and 88 % right of the box of the
+board, which excludes riding and support. (c) 81 % of the person
+lies above the box of the board, but none of the board lies below
+the box of the person, so no family is excluded. Images are taken
+from COCO. (a) K. Peter Schmidt, CC BY-NC-SA 2.0. (b) mallix,
+CC BY-NC-ND 2.0, unmodified. (c) Jason White, CC BY-SA 2.0.
+18
+
+
+F. Further results
+Recall per predicate. Figure S7 shows for every backbone
+which share of the annotated triplets of each predicate is
+matched, which Sec. 4.5 discusses.
+Nodes per class. Figure S8 shows which annotated end-
+point segments reach the graph in SGDet, where an endpoint
+segment takes part in at least one annotated relation. A seg-
+ment that does not become a node makes all of its relations
+unreachable.
+Annotation conventions and output size. What a training-
+free approach can score is limited first by predicates that
+follow conventions. PSG annotates person playing skate-
+board, where the MLLMs state riding or standing on, and
+almost none of the 139 test triplets of playing is matched by
+any backbone (Fig. S7). The test split contains 43 triplets
+person playing skateboard in 37 images, the training split
+609 in 543 images, counted over all 45,697 entries outside
+the test split that have annotated relations. For this pair of
+classes, PSG uses many predicates, among which playing
+leads with 35.0 % of the test and 30.6 % of the training re-
+lations, and the splits differ most in riding, with 16.3 % of
+the test but only 3.0 % of the training relations. With the
+final prompt, no backbone states playing on any of the 43
+test triplets, and all state riding on most of them (Tab. S12).
+With the PSG-informed prompt, Qwen 3.8 matches 28 and
+GPT-6.1 Sol 20 of them in PredCls, and 24 and 27 in SGDet.
+Second, frequent triplets can carry little information. The
+triplet sky over another region accounts for 11.9 % of all
+annotated relations of the training split and for 79.1 % of
+its over relations. In the test split the shares are 5.6 % and
+62.0 %, and over is the third most frequent predicate of the
+test split. The MLLMs rarely state it, and fewer than half of
+the over triplets are matched even in PredCls. Third, recall at
+K does not measure precision, so an approach that fills all K
+places is not penalized for relations that are wrong or carry
+little information, and an approach that states few relations
+gains nothing from being precise. On average, GeoSGG
+states 14.3 to 30.8 relations per returned graph, far fewer
+than the 100 places that are scored (Tab. S13).
+Time and cost. Figure S9 splits the mean time per completed
+image by stage, and the two MLLM calls take almost all of
+it. The elapsed time of the commercial model is shorter than
+its mean time per image suggests, because its requests ran in
+parallel. In the PSG runs, the local backbones and SAM 3
+ran on one workstation with an NVIDIA RTX PRO 6000
+Blackwell GPU with 96 GB of memory, an Intel Core Ultra
+9 285K processor with 24 cores and 64 GB of main memory.
+The two runs of GPT-6.1 Sol over the test split, SGDet and
+PredCls, cost 300 USD in total, which is about 0.07 USD
+per image and task. The estimates from list prices in Fig. S9
+add up to 294 USD and agree with this.
+0
+25
+50
+75
+100
+annotated triplets matched (%)
+on (2,631)
+beside (1,761)
+over (1,229)
+in front of (1,208)
+attached to (1,075)
+standing on (676)
+in (529)
+holding (492)
+looking at (457)
+sitting on (326)
+parked on (316)
+driving on (302)
+walking on (249)
+wearing (219)
+enclosing (190)
+riding (167)
+carrying (159)
+hanging from (156)
+playing (139)
+leaning on (96)
+lying on (91)
+eating (88)
+flying over (69)
+running on (68)
+talking to (61)
+touching (55)
+on back of (45)
+driving (44)
+crossing (43)
+SGDet
+0
+25
+50
+75
+100
+annotated triplets matched (%)
+PredCls
+Gemma 4
+Qwen 3.8
+GPT-6.1 Sol
+Figure S7. Share of the annotated triplets of each predicate that
+each backbone matches at K = 100, for the 29 predicates with
+at least 40 annotated triplets in the PSG test split. The number
+of triplets is given in brackets. The line joins the lowest and the
+highest backbone.
+Table S12. Predictions of each run across the 43 test triplets labeled
+person playing skateboard within the top-100 relations. Other
+indicates a different predicate predicted for the same ordered pair,
+while None indicates either no predicted relation for the pair or, in
+SGDet, an undetected object.
+Task
+Run
+playing riding standing on Other None
+PredCls Gemma 4
+0
+31
+5
+6
+1
+Qwen 3.8
+0
+36
+3
+4
+0
+GPT-6.1 Sol
+0
+41
+1
+1
+0
+Qwen 3.8, PSG-informed
+28
+10
+2
+3
+0
+GPT-6.1 Sol, PSG-informed
+20
+16
+1
+6
+0
+SGDet
+Gemma 4
+0
+26
+10
+4
+3
+Qwen 3.8
+0
+33
+4
+4
+2
+GPT-6.1 Sol
+0
+39
+1
+1
+2
+Qwen 3.8, PSG-informed
+24
+7
+7
+3
+2
+GPT-6.1 Sol, PSG-informed
+27
+8
+1
+5
+2
+19
+
+
+0
+25
+50
+75
+100
+endpoint segments that reach the graph (%)
+person (2,617)
+sky-other-merged (628)
+tree-merged (481)
+wall-other-merged (451)
+car (365)
+building-other-merged (356)
+pavement-merged (343)
+grass-merged (325)
+road (282)
+chair (221)
+table-merged (210)
+floor-other-merged (182)
+fence-merged (168)
+dining table (156)
+book (154)
+dirt-merged (153)
+cup (148)
+sea (136)
+window-other (134)
+bottle (133)
+boat (130)
+handbag (129)
+paper-merged (128)
+truck (127)
+bench (116)
+light (115)
+motorcycle (110)
+clock (110)
+bird (109)
+bowl (109)
+Gemma 4
+Qwen 3.8
+GPT-6.1 Sol
+Figure S8. Share of the endpoint segments of each class that
+becomes a node of the final graph in SGDet, for the 30 classes with
+the most endpoint segments. The number of segments is given in
+brackets. The line joins the lowest and the highest backbone.
+Table S13. Mean number of relations per returned graph on the
+PSG test split, including the converses added by the symmetry
+closure.
+Run
+SGDet
+PredCls
+Gemma 4
+17.6
+17.9
+Qwen 3.8
+14.3
+14.4
+GPT-6.1 Sol
+30.8
+30.3
+Qwen 3.8, PSG-informed
+14.8
+15.2
+GPT-6.1 Sol, PSG-informed
+37.5
+35.5
+mean seconds per completed image
+0
+50
+100
+150
+Gemma 4
+51.7
+32 h 20 min
+–
+Qwen 3.8
+15.6
+9 h 30 min
+–
+GPT-6.1 Sol
+99.1
+8 h 12 min
+125.08
+PredCls
+Gemma 4
+62.3
+38 h 45 min
+–
+Qwen 3.8
+19.1
+11 h 35 min
+–
+GPT-6.1 Sol
+145.7
+11 h 40 min
+168.58
+SGDet
+(s)
+Mean
+time
+Elapsed
+(USD)
+Cost
+category proposal
+SAM 3 and other steps
+relation prediction
+Figure S9. Mean time per completed image, split by stage, with the
+elapsed time and the cost of each full run on the 2,186 entries of
+the PSG test split. Costs are estimates from list prices. Category
+proposal and relation prediction are the two MLLM calls, and
+SAM 3 with all other steps takes at most about one second per
+image.
+20
+
+
+G. Examples without a benchmark vocabulary
+Open-vocabulary setting. Figure S10 shows the complete
+output for the image of Fig. 1 in the open-vocabulary setting,
+in which the MLLM chose all names itself. The same image
+yields 9 nodes and 10 relations with the PSG vocabulary and
+29 nodes and 27 relations with the VG150 vocabulary, which
+also names parts such as wheels, arms and hands.
+Guidance by the system prompt. In the benchmark settings
+the system prompt stays neutral on purpose and names no
+kind of relation, so that the approach is not tuned to what
+one benchmark annotates, whereas in a domain application
+the prompt is the control. The user supplies a system prompt
+and, if needed, a label list, and the system prompt states
+what the graph should report. No model is trained for this,
+and no other component changes. On PSG, a system prompt
+that conveys the annotation conventions of the training split
+raises R@100 by up to 5.9 points (Sec. D), which shows
+how strongly the text alone guides the graph.
+Two images from outside the benchmarks illustrate
+this, the facade prague 000002 of the eTRIMS Image
+Database [18] and image 7599 of the FloodNet validation
+split [30], an aerial view of a flooded residential area that
+we resized to 1500 × 1003 pixels. Each image was run
+once under three prompts with GPT-6.1 Sol at the highest
+reasoning effort and SAM 3, which gives the six runs of
+Tab. S14. The default prompt is the open-vocabulary prompt
+of GeoSGG without any change, while the domain prompt
+adds one focus paragraph to the system prompt of each of the
+two calls and gives neither labels nor predicates. The fixed
+vocabulary adds a label list, from which the MLLM chooses
+the visible labels, and a predicate list with the meaning of
+each predicate. For the facade, the two focus paragraphs
+read
+Category proposal. Focus on the building facade. Focus
+on the facade composition, as detailed as possible, with
+respect to building parts, facade parts, openings, differ-
+ent materials and storeys. Name each whole and each
+of its parts, with its specific name where it has one, and
+give one kind of part only one name.
+Relation prompt. Focus on the building facade. Focus
+on the facade composition, as detailed as possible. First
+describe which part belongs to which whole, from the
+building down to its smallest parts, with the predicate
+part of. Relate a part to its nearest whole only. Then
+describe where the openings lie, what lies above, below
+and beside what, and which material a part is made of.
+and for the flood image they read
+Category proposal. Focus on the flooding, as detailed
+as possible: the water, the objects it has reached and
+the objects it has not reached. Name whole objects, not
+their parts.
+Relation prompt. Focus on the flooding, as detailed as
+possible: for each object, how far the water has reached
+it. Describe a relation between two other objects only
+where it matters for the flooding.
+The facade vocabulary has 35 object labels, 6 materials
+and the 8 predicates part of, attached to, supports, made of,
+above, below, left of and right of. The flood vocabulary has
+the seven FloodNet classes under the neutral names building,
+vehicle, tree, pool, water, road and grass, and 7 predicates,
+of which clear of, reached by, partially submerged in and
+submerged in form a scale of how far the water has reached
+an object. The two detailed facade runs keep overlapping
+regions as in the VG150 setting, because a part-whole de-
+scription needs regions that lie inside each other, and so does
+the flood run with the fixed vocabulary, while the other three
+runs use disjoint regions. As in the benchmark runs, the
+object lists still contained the box and the centroid of each
+node (Sec. C). This qualitative ablation of three prompting
+strategies shows that the approach runs on other domains
+without training, but it is not a measurement, since nothing
+is scored and each run was made once.
+Facade. Under the default prompt the MLLM proposes 20
+categories and describes the image as a street scene, with
+persons, the sidewalk, the road and the sky among its 80
+nodes, of which 48 are windows (Fig. S11). Its 262 relations
+use 17 predicates, and part of appears although the prompt
+does not ask for it, since every window is stated as part
+of a building. The domain prompt raises the proposal to
+80 categories, which go down to window panes, mullions,
+lintels and friezes and include materials such as beige stucco.
+SAM 3 returns regions for 46 of them, and the graph has 459
+nodes, among them 91 window panes, 54 window frames
+and 48 windows, and 794 relations with 13 predicates. Of
+these, 434 are part of relations, which form a hierarchy
+with links from pane (91), frame (47) and surround (44) to
+window, from window to facade (47) and from facade to
+building (3), and every part has exactly one whole, as the
+prompt asks. The fixed vocabulary yields 298 nodes and
+657 relations that use all eight predicates. In both detailed
+runs the storeys are hardly grounded, because SAM 3 returns
+regions only for the ground floor and the first floor under the
+domain prompt and a single region for all upper floors with
+the fixed vocabulary, so most windows attach to the facade
+directly. One element can also appear as several nodes, since
+the MLLM gives several names to the ornaments above the
+windows and SAM 3 returns the same region for more than
+one of them. Under the domain prompt, 219 pairs of nodes
+with different labels cover nearly the same region (IoU of at
+least 0.85), against 31 pairs with the fixed vocabulary, whose
+label list holds one label per kind of element.
+Flood. Under the default prompt the graph has 127 nodes,
+among them 37 trees, 23 bushes, 22 houses and 18 cars, and
+21
+
+
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+on
+next to
+on
+in front of
+riding
+behind
+leaning against
+on
+in front of
+on
+behind
+on
+on
+adjacent to
+1
+tree
+2
+street lamp
+3
+man
+4
+foliage
+5
+bicycle
+6
+grass
+7
+bench
+8
+bench
+9
+bicycle
+10
+trash can
+11
+path
+12
+fallen leaves
+Figure S10. Complete output of GeoSGG in the open-vocabulary setting with Qwen 3.8 for the image of Fig. 1, with every node and relation
+of the saved graph. The MLLM names objects and relations freely.
+Table S14. The six example runs. Proposed counts the categories that the MLLM proposed and grounded those for which SAM 3 returned at
+least one region.
+Image
+Prompt
+Regions
+Proposed
+Grounded
+Nodes
+Relations
+Predicates
+Minutes
+Facade
+default
+disjoint
+20
+18
+80
+262
+17
+6.6
+Facade
+domain
+overlapping
+80
+46
+459
+794
+13
+19.9
+Facade
+fixed vocabulary
+overlapping
+34
+21
+298
+657
+8
+10.8
+Flood
+default
+disjoint
+19
+14
+127
+273
+12
+13.2
+Flood
+domain
+disjoint
+24
+12
+112
+111
+7
+11.1
+Flood
+fixed vocabulary
+overlapping
+7
+6
+92
+96
+4
+9.6
+the MLLM names the water floodwater by itself (Fig. S12).
+Only 77 of its 273 relations involve the water, and in 63 of
+them an object is merely beside it, which does not say how
+far the water has reached the object. The domain prompt
+changes this, as its graph has exactly one relation for each of
+the 111 other nodes and each relates the water to that node.
+The MLLM made its own scale of seven predicates for them,
+does not reach (35), approaches (18), reaches base (40),
+reaches wheels (8), reaches foundation (5), floods driveway
+of (4) and partially inundates (1), so another image can
+receive other predicates. The fixed vocabulary removes this
+freedom, since 88 of its 91 other nodes receive exactly one
+of the listed states, clear of (58), reached by (18) or partially
+submerged in (12). It also drops what the label list does not
+contain, here the 23 bushes and 4 streetlights of the two open
+runs, and SAM 3 finds no region for the road, which lies
+under water in most of the image.
+H. Benchmark exposure
+Training-free means here that no parameter is fitted to scene
+graph annotations. It does not mean that the frozen models
+never saw benchmark data. The PSG images come from
+COCO, which is a common source of pretraining data. For
+SAM 3, the analysis of NeuroSGG [1] found Visual Genome
+among the documented training data with object annotations
+and without relation annotations, so node-level results on
+VG150 are not zero-shot. The pretraining data of the three
+MLLMs is not documented in enough detail to rule out
+exposure to benchmark images or annotations. The effect
+on our conclusions is limited, because PredCls does not
+involve SAM 3, and the comparison between NeuroSGG
+and GeoSGG in Tab. 2 uses identical backbones, so any
+exposure is the same on both sides.
+22
+
+
+(a) input image
+above
+above
+above
+above
+in front of
+on top of
+adjacent to
+above
+attached to
+attached to
+left of
+left of
+left of
+left of
+left of
+right of
+right of
+right of
+right of
+right of
+right of
+above
+in front of
+left of
+on top of
+above
+in front of
+left of
+on top of
+above
+in front of
+left of
+on top of
+adjacent to
+left of
+attached to
+attached to
+left of
+left of
+left of
+left of
+left of
+right of
+right of
+right of
+right of
+right of
+right of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+attached to
+below
+left of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+above
+attached to
+below
+below
+left of
+right of
+attached to
+below
+in front of
+in front of
+right of
+above
+above
+above
+mounted on
+above
+part of
+in front of
+left of
+mounted on
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+left of
+part of
+part of
+left of
+opens onto
+part of
+above
+mounted on
+in front of
+mounted on
+right of
+right of
+left of
+opens onto
+part of
+left of
+mounted on
+right of
+below
+in front of
+left of
+mounted on
+anchored in
+in front of
+right of
+behind
+beside
+in front of
+in front of
+left of
+standing on
+behind
+beside
+in front of
+in front of
+standing on
+in front of
+in front of
+standing on
+in front of
+in front of
+on
+above
+part of
+above
+left of
+part of
+above
+left of
+part of
+above
+left of
+part of
+borders
+in front of
+in front of
+in front of
+in front of
+in front of
+in front of
+in front of
+1 sky
+2 building
+3 vent
+4 building
+5 drainpipe
+6 vent
+7 vent
+8 vent
+9 building
+10 drainpipe
+11 window
+12 window
+13 window
+14 window
+15 window
+16 window
+17 window
+18 window
+19 window
+20 window
+21 window
+22 window
+23 window
+24 window
+25 window
+26 window
+27 window
+28 window
+29 window
+30 window
+31 window
+32 window
+33 window
+34 window
+35 window
+36 window
+37 window
+38 window
+39 window
+40 window
+41 window
+42 window
+43 window
+44 window
+45 window
+46 balcony
+47 window
+48 window
+49 window
+50 window
+51 window
+52 window
+53 window
+54 window
+55 balcony
+56 flag
+57 sign
+58 window
+59 sign
+60 window
+61 window
+62 window
+63 window
+64 door
+65 sign
+66 sign
+67 door
+68 poster
+69 poster
+70 pole
+71 person 72 person 73 person
+74 street barrier
+75 vent
+76 vent
+77 vent
+78 vent
+79 sidewalk
+80 road
+(b) default prompt
+above
+above
+above
+made of
+made of
+part of
+above
+part of
+left of
+adjacent to
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+above
+left of
+part of
+left of
+adjacent to
+made of
+part of
+left of
+left of
+left of
+left of
+left of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+above
+left of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+made of
+part of
+made of
+part of
+part of
+left of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+made of
+part of
+part of
+made of
+part of
+above
+left of
+part of
+part of
+left of
+part of
+part of
+above
+left of
+part of
+part of
+below
+part of
+part of
+part of
+left of
+part of
+above
+left of
+part of
+left of
+part of part of
+below
+part of
+part of
+part of
+part of
+below
+made of
+part of
+above
+left of
+part of
+below
+part of
+part of
+below
+made of
+part of
+below
+part of
+part of
+above
+part of
+below
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+below
+part of
+left of
+part of part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+above
+above
+left of
+part of
+part of
+left of
+part of part of
+left of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+left of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+part of
+above
+above
+left of
+part of
+below
+made of
+part of
+above
+made of
+part of
+part of
+part of
+left of
+part of part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+made of
+part of
+part of
+part of
+made of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+above
+above
+part of
+above
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+left of
+part of
+left of
+part of
+part of
+part of
+part of
+left of
+part of
+above
+above
+left of
+part of
+part of
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+left of
+part of part of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+above
+made of
+part of
+below
+made of
+part of
+below
+part of
+part of
+made of
+part of
+above
+made of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+above
+made of
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+above
+left of
+left of
+part of
+above
+left of
+part of
+part of
+above
+above
+part of
+above
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+above
+left of
+part of
+above
+part of
+part of
+above
+above
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+part of
+part of
+left of
+part of
+above
+above
+left of
+part of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+part of
+above
+above
+above
+above
+above
+above
+part of
+below
+part of
+part of
+below
+part of
+part of
+below
+part of
+part of
+below
+part of
+part of
+part of
+part of
+below
+part of
+part of
+made of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+made of
+part of
+part of
+part of
+below
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+above
+part of
+made of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+above
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+left of
+part of
+above
+above
+part of
+part of
+part of
+part of
+left of
+part of
+part of
+above
+above
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+part of
+above
+left of
+left of
+part of
+above
+above
+part of
+above
+left of
+part of
+above
+above
+part of
+part of
+above
+left of
+part of
+left of
+part of
+above
+above
+part of
+part of
+left ofleft of
+part of
+left of
+part of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+left of
+part of
+part of
+part of
+left of
+part of
+part of
+left of
+part of
+below
+made of
+part of
+below
+made of
+part of
+part of
+made of
+part of
+above
+part of
+above
+above
+in front of
+in front of
+part of
+in front of
+in front of
+part of
+below
+part of
+made of
+part of
+attached to
+in front of
+above
+made of
+part of
+below
+part of
+part of
+part of
+part of
+part of
+part of
+above
+part of
+part of
+made of
+part of
+part of
+above
+mounted on
+part of
+part of
+part of
+above
+above
+part of
+part of
+mounted on
+part of
+left of
+part of
+above
+above
+part of
+part of
+part of
+left of
+part of
+above
+part of
+part of
+left of
+part of
+above
+part of
+mounted on
+left ofleft of
+part of
+above
+part of
+left ofleft of
+part of
+part of
+left of
+part of
+part of
+above
+part of
+left of
+part of
+part of
+left of
+part ofpart of
+left ofleft of
+part of
+left ofleft of
+part of
+left of
+part ofpart of
+left of
+part of
+left of
+part of
+part of
+part of
+in front of
+mounted on
+left of
+left of
+part of
+left of
+mounted on
+displayed in
+mounted on
+below
+part of
+below
+part of
+below
+part of
+below
+part of
+in front of
+standing on
+in front of
+standing on
+in front of
+standing on
+in front of
+painted on
+below
+part of
+part of
+below
+left of
+part of
+below
+left of
+part of
+part of
+below
+left of
+part of
+part of
+part of
+in front of
+in front of
+borders
+borders
+painted on
+1 sky
+2 beige stucco
+3 building
+4 building facade
+5 wall vent
+6 building
+7 building facade
+8 cornice
+9 downspout
+10 wall vent
+11 gutter
+12 wall vent
+13 wall vent
+14 building
+15 building facade
+16 downspout
+17 window frame
+18 window
+19 window frame
+20 window surround
+21 window
+22 window frame
+23 window surround
+24 window pane
+25 window
+26 window pane
+27 window pane
+28 window surround
+29 window frame
+30 window
+31 window pane
+32 cornice
+33 window surround
+34 window frame
+35 window pane
+36 window
+37 window surround
+38 window frame
+39 window
+40 window pane
+41 window surround
+42 window frame
+43 window surround
+44 window
+45 window surround
+46 window pane
+47 window frame
+48 window
+49 window pane
+50 window sill
+51 window surround
+52 window frame
+53 window pane
+54 window
+55 window pane
+56 window pane
+57 window sill
+58 window surround
+59 window frame
+60 window surround
+61 window sill
+62 window
+63 window sill
+64 window pane
+65 window sill
+66 window sill
+67 window frame
+68 window
+69 window sill
+70 window frame
+71 window surround
+72 window
+73 window sill
+74 window pane
+75 window pane
+76 window frame
+77 window surround
+78 window
+79 window frame
+80 window
+81 window pane
+82 window pane
+83 window pane
+84 window pane
+85 window frame
+86 window
+87 window frame
+88 window surround
+89 window
+90 window pane
+91 window pane
+92 cornice
+93 window frame
+94 window
+95 window sill
+96 cornice
+97 decorative relief
+98 frieze
+99 window pane
+100 window pane
+101 window frame
+102 window surround
+103 window
+104 window pane
+105 pink stucco
+106 window frame
+107 window surround
+108 window
+109 decorative relief
+110 frieze
+111 window pane
+112 decorative relief
+113 frieze
+114 frieze
+115 decorative relief
+116 frieze
+117 arch
+118 arched pediment
+119 pediment panel
+120 triangular pediment
+121 window surround
+122 window frame
+123 window lintel
+124 decorative relief
+125 window surround
+126 decorative relief
+127 frieze
+128 window surround
+129 window surround
+130 frieze
+131 decorative relief
+132 decorative relief
+133 frieze
+134 decorative relief
+135 window surround
+136 window surround
+137 window frame
+138 window frame
+139 decorative relief
+140 frieze
+141 window
+142 window pane
+143 frieze
+144 window surround
+145 decorative relief
+146 window
+147 window frame
+148 window frame
+149 window surround
+150 window
+151 window pane
+152 window
+153 window frame
+154 decorative relief
+155 frieze
+156 window surround
+157 decorative relief
+158 window
+159 window pane
+160 window frame
+161 window pane
+162 window
+163 window pane
+164 window pane
+165 window pane
+166 window frame
+167 window pane
+168 window pane
+169 window
+170 window frame
+171 window pane
+172 window
+173 window pane
+174 frieze
+175 window pane
+176 window pane
+177 decorative relief
+178 cornice
+179 cornice
+180 window sill
+181 window sill
+182 window frame
+183 window surround
+184 arched pediment
+185 pediment panel
+186 triangular pediment
+187 window lintel
+188 arched pediment
+189 pediment panel
+190 triangular pediment
+191 window lintel
+192 window surround
+193 arched pediment
+194 pediment panel
+195 window surround
+196 decorative relief
+197 frieze
+198 window frame
+199 triangular pediment
+200 arched pediment
+201 decorative relief
+202 frieze
+203 pediment panel
+204 triangular pediment
+205 window lintel
+206 window surround
+207 decorative relief
+208 frieze
+209 window lintel
+210 window surround
+211 arched pediment
+212 pediment panel
+213 triangular pediment
+214 arched pediment
+215 decorative relief
+216 frieze
+217 pediment panel
+218 triangular pediment
+219 window lintel
+220 window surround
+221 arched pediment
+222 decorative relief
+223 frieze
+224 pediment panel
+225 window lintel
+226 window surround
+227 triangular pediment
+228 window frame
+229 window frame
+230 window surround
+231 arched pediment
+232 decorative relief
+233 frieze
+234 pediment panel
+235 triangular pediment
+236 window lintel
+237 window frame
+238 window
+239 window
+240 window pane
+241 window pane
+242 window
+243 window pane
+244 window frame
+245 window frame
+246 window
+247 window pane
+248 window
+249 window pane
+250 window frame
+251 window frame
+252 window
+253 window pane
+254 window pane
+255 window pane
+256 window
+257 window pane
+258 window pane
+259 window frame
+260 window pane
+261 window pane
+262 window
+263 window pane
+264 window pane
+265 window pane
+266 window pane
+267 window pane
+268 window pane
+269 window pane
+270 cornice
+271 balcony
+272 balcony railing
+273 decorative relief
+274 frieze
+275 decorative relief
+276 frieze
+277 decorative relief
+278 frieze
+279 frieze
+280 window frame
+281 decorative relief
+282 window surround
+283 frieze
+284 decorative relief
+285 frieze
+286 decorative relief
+287 decorative relief
+288 arch
+289 arched pediment
+290 pediment panel
+291 triangular pediment
+292 window lintel
+293 window surround
+294 window surround
+295 frieze
+296 window frame
+297 decorative relief
+298 window frame
+299 arch
+300 arched pediment
+301 pediment panel
+302 triangular pediment
+303 window lintel
+304 window surround
+305 arch
+306 triangular pediment
+307 window lintel
+308 arched pediment
+309 pediment panel
+310 window surround
+311 window frame
+312 arch
+313 arched pediment
+314 pediment panel
+315 triangular pediment
+316 window lintel
+317 arch
+318 window surround
+319 window surround
+320 window lintel
+321 arch
+322 arched pediment
+323 pediment panel
+324 triangular pediment
+325 arch
+326 arched pediment
+327 window lintel
+328 window surround
+329 pediment panel
+330 triangular pediment
+331 window frame
+332 window surround
+333 arch
+334 window
+335 window frame
+336 window frame
+337 window
+338 window pane
+339 window surround
+340 window frame
+341 window
+342 frieze
+343 decorative relief
+344 window pane
+345 window
+346 window pane
+347 window frame
+348 window
+349 window pane
+350 window frame
+351 window frame
+352 window
+353 window pane
+354 window
+355 window pane
+356 window frame
+357 window
+358 window mullion
+359 window pane
+360 window pane
+361 window pane
+362 window pane
+363 window pane
+364 window pane
+365 window pane
+366 window pane
+367 window pane
+368 window pane
+369 window pane
+370 window pane
+371 window pane
+372 window pane
+373 window pane
+374 window sill
+375 window sill
+376 first floor facade
+377 ground floor facade
+378 balcony handrail
+379 balcony
+380 balcony railing
+381 decorative relief
+382 first floor facade
+383 flag
+384 ground floor facade
+385 decorative relief
+386 frieze
+387 decorative relief
+388 decorative relief
+389 arch
+390 decorative relief
+391 shop sign
+392 rusticated masonry
+393 first floor facade
+394 ground floor facade
+395 window surround
+396 shop sign
+397 window surround
+398 window frame
+399 window
+400 window pane
+401 window frame
+402 shop sign
+403 window surround
+404 window
+405 window pane
+406 window surround
+407 window frame
+408 window
+409 window pane
+410 window frame
+411 window
+412 window pane
+413 flagpole
+414 window pane
+415 window
+416 window pane
+417 shopfront
+418 door
+419 window pane
+420 shop sign
+421 window pane
+422 door panel
+423 window mullion
+424 window pane
+425 window pane
+426 window pane
+427 window mullion
+428 window pane
+429 window mullion
+430 window mullion
+431 window pane
+432 window pane
+433 signpost
+434 traffic sign
+435 door
+436 poster case
+437 poster
+438 poster
+439 window sill
+440 window sill
+441 window sill
+442 window sill
+443 person
+444 person
+445 person
+446 pedestrian barrier
+447 graffiti
+448 wall vent
+449 window grille
+450 wall vent
+451 wall vent
+452 window grille
+453 wall vent
+454 window grille
+455 window grille
+456 asphalt
+457 sidewalk paving
+458 curb
+459 road marking
+(c) domain prompt
+part of
+left of
+left of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+made of
+part of
+attached to
+left of
+left of
+part of
+attached to
+part of
+part of
+part of
+above
+left of
+part of
+part of
+made of
+part of
+above
+left of
+part of
+made of
+part of
+left of
+made of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+part of
+part of
+left of
+made of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+part of
+supports
+part of
+left of
+made of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+made of
+part of
+left of
+part of
+supports
+part of
+above
+part of
+part of
+supports
+above
+left of
+part of
+left of
+part of
+supports
+made of
+part of
+part of
+supports
+left of
+part of
+supports
+part of
+above
+part of
+left of
+part of
+supports
+part of
+above
+left of
+part of
+left of
+part of
+supports
+left of
+made of
+part of
+made of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+part of
+left of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+left of
+made of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+supports
+supports
+supports
+supports
+supports
+supports
+part of
+above
+left of
+part of
+part of
+part of
+supports
+above
+part of
+part of
+left of
+made of
+part of
+made of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+part of
+above
+left of
+part of
+made of
+part of
+above
+part of
+part of
+above
+part of
+above
+part of
+part of
+part of
+above
+part of
+above
+above
+made of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+above
+left of
+part of
+part of
+above
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+made of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+part of
+made of
+part of
+left of
+made of
+part of
+above
+left of
+part of
+part of
+made of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+above
+above
+above
+above
+above
+above
+above
+part of
+part of
+part of
+part of
+part of
+supports
+part of
+supports
+part of
+part of
+above
+part of
+part of
+above
+part of
+above
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+above
+left of
+part of
+made of
+part of
+above
+above
+made of
+part of
+above
+part of
+above
+above
+made of
+part of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+part of
+above
+left of
+part of
+above
+made of
+part of
+made of
+part of
+above
+above
+made of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+made of
+part of
+part of
+made of
+part of
+left of
+made of
+part of
+above
+left of
+part of
+left of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+above
+above
+above
+above
+above
+above
+part of
+attached to
+below
+supports
+part of
+part of
+part of
+supports
+above
+part of
+part of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+above
+left of
+part of
+part of
+part of
+left of
+part of
+part of
+part of
+above
+left of
+part of
+aboveabove
+above
+made of
+part of
+part of
+part of
+part of
+above
+above
+made of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+above
+left of
+part of
+above
+above
+made of
+part of
+part of
+part of
+above
+left of
+part of
+left of
+part of
+above
+above
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+made of
+part of
+left of
+made of
+part of
+part of
+supports
+part of
+supports
+left of
+part of
+above
+above
+attached to
+below
+below
+supports
+part of
+attached to
+left of
+part of
+above
+attached to
+part of
+part of
+part of
+part of
+aboveabove
+above
+made of
+part of
+part of
+above
+attached to
+part of
+left of
+part of
+aboveaboveabove
+made of
+part of
+part of
+part of
+left of
+part of
+aboveaboveabove
+made of
+part of
+part of
+part of
+left of
+part of
+aboveabove
+above
+made of
+part of
+left of
+made of
+part of
+part of
+left of
+made of
+part of
+left of
+part of
+made of
+part of
+above
+attached to
+left of
+made of
+part of
+left of
+part of
+made of
+part of
+left of
+made of
+part of
+left of
+made of
+part of
+left of
+part of
+made of
+part of
+left of
+part of
+left of
+part of
+made of
+part of
+made of
+part of
+attached to
+left of
+right of
+left of
+part of
+attached to
+left of
+right of
+attached to
+left of
+part of
+supports
+part of
+supports
+left of
+part of
+supports
+left of
+part of
+supports
+below
+1 building
+2 facade
+3 building
+4 facade
+5 cornice
+6 upper floor
+7 downspout
+8 plaster
+9 building
+10 facade
+11 downspout
+12 window frame
+13 window
+14 glass
+15 window frame
+16 window
+17 window frame
+18 window pane
+19 window
+20 window pane
+21 window pane
+22 window frame
+23 window
+24 window pane
+25 cornice
+26 window frame
+27 window pane
+28 window
+29 window frame
+30 window
+31 window pane
+32 window frame
+33 window
+34 window pane
+35 window frame
+36 window
+37 window pane
+38 window sill
+39 window frame
+40 window pane
+41 window
+42 window pane
+43 window pane
+44 window sill
+45 window frame
+46 molding
+47 window sill
+48 window
+49 window sill
+50 window pane
+51 window sill
+52 window sill
+53 window frame
+54 window
+55 window sill
+56 window frame
+57 window
+58 window sill
+59 window pane
+60 window pane
+61 window frame
+62 window
+63 window frame
+64 window
+65 window pane
+66 window pane
+67 window pane
+68 window pane
+69 window frame
+70 window
+71 window frame
+72 window
+73 window pane
+74 window pane
+75 cornice
+76 window frame
+77 window
+78 molding
+79 window sill
+80 cornice
+81 molding
+82 window pane
+83 window pane
+84 window frame
+85 window
+86 window pane
+87 window frame
+88 window
+89 window pane
+90 pediment
+91 window frame
+92 molding
+93 pediment
+94 window frame
+95 window frame
+96 window
+97 window pane
+98 window
+99 window frame
+100 window frame
+101 window
+102 window pane
+103 window
+104 window frame
+105 molding
+106 window
+107 window pane
+108 window frame
+109 window pane
+110 window
+111 window pane
+112 window pane
+113 window pane
+114 window frame
+115 window pane
+116 window pane
+117 window
+118 window frame
+119 window pane
+120 window
+121 window pane
+122 window pane
+123 window pane
+124 cornice
+125 cornice
+126 molding
+127 molding
+128 window sill
+129 window sill
+130 window frame
+131 molding
+132 pediment
+133 molding
+134 pediment
+135 pediment
+136 window frame
+137 molding
+138 pediment
+139 molding
+140 pediment
+141 molding
+142 pediment
+143 molding
+144 pediment
+145 window frame
+146 window frame
+147 molding
+148 pediment
+149 window frame
+150 window
+151 window
+152 window pane
+153 window pane
+154 window
+155 window pane
+156 window frame
+157 window frame
+158 window
+159 window pane
+160 window
+161 window pane
+162 window frame
+163 window frame
+164 window
+165 window pane
+166 window pane
+167 window pane
+168 window
+169 window pane
+170 window pane
+171 window frame
+172 window pane
+173 window pane
+174 window
+175 window pane
+176 window pane
+177 window pane
+178 window pane
+179 window pane
+180 window pane
+181 window pane
+182 cornice
+183 balcony
+184 railing
+185 window frame
+186 molding
+187 pediment
+188 molding
+189 window frame
+190 window frame
+191 molding
+192 pediment
+193 molding
+194 pediment
+195 window frame
+196 molding
+197 pediment
+198 molding
+199 pediment
+200 molding
+201 pediment
+202 window frame
+203 shop window
+204 window
+205 window frame
+206 window frame
+207 window
+208 window pane
+209 shop window
+210 window frame
+211 window
+212 window pane
+213 shop window
+214 window
+215 window pane
+216 window frame
+217 shop window
+218 window
+219 window pane
+220 window frame
+221 window frame
+222 shop window
+223 window
+224 window pane
+225 shop window
+226 window
+227 window pane
+228 window frame
+229 shop window
+230 window
+231 window mullion
+232 window pane
+233 window pane
+234 window pane
+235 window pane
+236 window pane
+237 window pane
+238 window pane
+239 window pane
+240 window pane
+241 window pane
+242 window pane
+243 window pane
+244 window pane
+245 window pane
+246 window pane
+247 window sill
+248 window sill
+249 ground floor
+250 balcony
+251 railing
+252 flag
+253 ground floor
+254 sign
+255 ground floor
+256 window frame
+257 shop window
+258 window
+259 window pane
+260 window frame
+261 sign
+262 shop window
+263 window
+264 window pane
+265 window frame
+266 shop window
+267 window
+268 window pane
+269 window frame
+270 shop window
+271 window
+272 window pane
+273 window pane
+274 window
+275 window pane
+276 door
+277 window pane
+278 sign
+279 window pane
+280 window mullion
+281 window pane
+282 window pane
+283 window pane
+284 window mullion
+285 window pane
+286 window mullion
+287 window mullion
+288 window pane
+289 window pane
+290 sign
+291 door
+292 sign
+293 sign
+294 window sill
+295 window sill
+296 window sill
+297 window sill
+298 railing
+(d) fixed vocabulary
+Figure S11. The facade under the three prompts, with each scene graph drawn in the image plane. The graphs have 80, 459 and 298 nodes
+and 262, 794 and 657 relations. Image prague 000002 of the eTRIMS Image Database [18], provided for research purposes.
+(a) input image
+borders
+borders
+beside
+beside
+beside
+partially occludes
+beside
+beside
+beside
+beside
+beside
+beside
+beside
+beside
+beside
+beside
+beside
+parked beside
+parked beside
+partially submerged in
+beside
+beside
+partially occludes
+partially occludes
+partially occludes
+parked beside
+parked beside
+beside
+beside
+on roof of
+beside
+beside
+beside
+parked beside
+parked beside
+partially submerged in
+on roof of
+beside
+beside
+beside
+beside
+beside
+beside
+partially occludes
+partially occludes
+beside
+beside
+beside
+borders
+parked beside
+parked beside
+partially submerged in
+beside
+beside
+beside
+parked beside
+partially submerged in
+beside
+beside
+beside
+in yard of
+on roof of
+beside
+beside
+partially occludes
+beside
+beside
+beside
+beside
+beside
+beside
+on
+beside
+beside
+in front of
+beside
+beside
+beside
+beside
+beside
+growing on
+on roof of
+across from
+beside
+beside
+beside
+growing on
+overhangs
+partially occludes
+beside
+growing on
+partially submerged in
+on roof of
+across from
+beside
+beside
+beside
+beside
+beside
+growing on
+across from
+beside
+beside
+across from
+beside
+beside
+beside
+beside
+partially submerged in
+beside
+beside
+partially occludes
+on roof of
+parked beside
+partially submerged in
+beside
+beside
+partially occludes
+partially occludes
+on roof of
+on roof of
+on roof of
+across from
+beside
+beside
+beside
+beside
+beside
+beside
+on roof of
+beside
+beside
+beside
+beside
+in front of
+beside
+beside
+in front of
+beside
+partially occludes
+partially occludes
+beside
+in front of
+beside
+beside
+partially occludes
+partially submerged in
+beside
+beside
+partially occludes
+partially occludes
+beside
+growing on
+in front of
+beside
+parked beside
+beside
+beside
+beside
+in front of
+partially submerged in
+beside
+beside
+partially occludes
+partially occludes
+beside
+beside
+beside
+beside
+overhangs
+partially occludes
+beside
+parked beside
+beside
+beside
+beside
+beside
+beside
+partially occludes
+partially occludes
+beside
+parked beside
+beside
+beside
+beside
+parked beside
+beside
+beside
+beside
+parked beside
+beside
+beside
+partially occludes
+beside
+beside
+beside
+beside
+beside
+beside
+partially occludes
+partially occludes
+beside
+beside
+beside
+partially occludes
+beside
+partially occludes
+parked beside
+parked beside
+parked beside
+parked beside
+parked beside
+partially submerged in
+parked beside
+parked beside
+parked beside
+partially submerged in
+on roof of
+beside
+beside
+parked beside
+parked beside
+parked beside
+beside
+beside
+parked beside
+parked beside
+partially submerged in
+beside
+beside
+beside
+beside
+beside
+parked beside
+on roof of
+beside
+beside
+beside
+partially occludes
+beside
+beside
+beside
+beside
+growing on
+beside
+beside
+beside
+beside
+beside
+on roof of
+beside
+beside
+on roof of
+beside
+beside
+beside
+beside
+beside
+overhangs
+beside
+beside
+beside
+in yard of
+on roof of
+beside
+beside
+beside
+beside
+beside
+overhangs
+beside
+beside
+beside
+1 floodwater
+2 house
+3 tree
+4 house
+5 house
+6 tree
+7 bush
+8 house
+9 tree
+10 car
+11 tree
+12 car
+13 bush
+14 roof vent
+15 house
+16 house
+17 car
+18 car
+19 chimney
+20 bush
+21 fence
+22 bush
+23 bush
+24 house
+25 grass
+26 van
+27 bush
+28 house
+29 pavement
+30 car
+31 bush
+32 swimming pool
+33 chimney
+34 bush
+35 bush
+36 tree
+37 chair
+38 bush
+39 bush
+40 tree
+41 tree
+42 roof vent
+43 house
+44 bush
+45 tree
+46 bush
+47 streetlight
+48 chimney
+49 house
+50 tree
+51 house
+52 house
+53 streetlight
+54 bush
+55 tree
+56 roof vent
+57 car
+58 tree
+59 roof vent
+60 chimney
+61 roof vent
+62 house
+63 bush
+64 roof vent
+65 house
+66 bush
+67 bush
+68 bush
+69 tree
+70 bush
+71 tree
+72 streetlight
+73 tree
+74 bush
+75 car
+76 bush
+77 streetlight
+78 tree
+79 tree
+80 tree
+81 car
+82 house
+83 tree
+84 car
+85 house
+86 car
+87 house
+88 car
+89 tree
+90 house
+91 tree
+92 house
+93 tree
+94 tree
+95 car
+96 car
+97 car
+98 roof vent
+99 tree
+100 car
+101 car
+102 tree
+103 car
+104 tree
+105 house
+106 car
+107 roof vent
+108 tree
+109 tree
+110 house
+111 tree
+112 house
+113 roof vent
+114 bush
+115 roof vent
+116 tree
+117 tree
+118 tree
+119 tree
+120 swimming pool
+121 roof vent
+122 bush
+123 tree
+124 tree
+125 tree
+126 tree
+127 tree
+(b) default prompt
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+approaches
+does not reach
+does not reachdoes not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+does not reach
+floods driveway of
+floods driveway of
+floods driveway of
+floods driveway of
+partially inundates
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches base
+reaches foundation
+reaches foundation
+reaches foundation
+reaches foundation
+reaches foundation
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+reaches wheels
+1 floodwater
+2 house
+3 tree
+4 house
+5 house
+6 tree
+7 bush
+8 house
+9 tree
+10 car
+11 tree
+12 car
+13 bush
+14 house
+15 house
+16 car
+17 car
+18 bush
+19 fence
+20 bush
+21 bush
+22 house
+23 grass
+24 van
+25 bush
+26 house
+27 patio
+28 car
+29 bush
+30 swimming pool
+31 bush
+32 bush
+33 tree
+34 chair
+35 bush
+36 bush
+37 tree
+38 tree
+39 house
+40 bush
+41 tree
+42 bush
+43 streetlight
+44 house
+45 tree
+46 house
+47 house
+48 streetlight
+49 bush
+50 tree
+51 car
+52 tree
+53 house
+54 bush
+55 house
+56 bush
+57 bush
+58 bush
+59 tree
+60 bush
+61 tree
+62 streetlight
+63 tree
+64 bush
+65 car
+66 bush
+67 streetlight
+68 tree
+69 tree
+70 tree
+71 car
+72 house
+73 tree
+74 car
+75 house
+76 car
+77 house
+78 car
+79 tree
+80 house
+81 tree
+82 house
+83 tree
+84 tree
+85 car
+86 car
+87 car
+88 tree
+89 car
+90 car
+91 tree
+92 car
+93 tree
+94 house
+95 car
+96 tree
+97 tree
+98 house
+99 tree
+100 house
+101 bush
+102 tree
+103 tree
+104 tree
+105 tree
+106 swimming pool
+107 bush
+108 tree
+109 tree
+110 tree
+111 tree
+112 tree
+(c) domain prompt
+clear of
+clear of
+clear of
+clear of
+partially submerged in
+clear of
+clear of
+clear of
+partially submerged in
+reached by
+clear of
+clear of
+clear of
+clear of
+clear of
+partially submerged in
+clear of
+clear of
+partially submerged in
+clear of
+reached by
+clear of
+clear of
+clear of
+clear of
+clear of
+partially submerged in
+reached by
+clear of
+reached by
+clear of
+clear of
+on
+clear of
+on
+clear of
+on
+clear of
+on
+clear of
+clear of
+on
+clear of
+reached by
+reached by
+partially submerged in
+clear of
+on
+clear of
+partially submerged in
+partially submerged in
+clear of
+reached by
+reached by
+reached by
+reached by
+partially submerged in
+reached by
+reached by
+clear of
+clear of
+clear of
+clear of
+on
+clear of
+clear of
+clear of
+clear of
+partially submerged in
+clear of
+clear of
+clear of
+reached by
+reached by
+partially submerged in
+clear of
+clear of
+clear of
+clear of
+clear of
+reached by
+clear of
+clear of
+clear of
+clear of
+clear of
+clear of
+clear of
+reached by
+on
+reached by
+partially submerged in
+clear of
+clear of
+reached by
+clear of
+1 building
+2 water
+3 tree
+4 building
+5 building
+6 tree
+7 tree
+8 building
+9 tree
+10 vehicle
+11 tree
+12 vehicle
+13 tree
+14 building
+15 building
+16 vehicle
+17 vehicle
+18 tree
+19 tree
+20 tree
+21 building
+22 grass
+23 vehicle
+24 building
+25 tree
+26 vehicle
+27 pool
+28 tree
+29 tree
+30 tree
+31 tree
+32 tree
+33 building
+34 tree
+35 tree
+36 tree
+37 building
+38 building
+39 building
+40 tree
+41 tree
+42 vehicle
+43 tree
+44 building
+45 building
+46 tree
+47 tree
+48 vehicle
+49 tree
+50 tree
+51 tree
+52 tree
+53 vehicle
+54 building
+55 tree
+56 vehicle
+57 building
+58 vehicle
+59 tree
+60 building
+61 vehicle
+62 tree
+63 building
+64 tree
+65 building
+66 tree
+67 tree
+68 vehicle
+69 vehicle
+70 vehicle
+71 tree
+72 vehicle
+73 vehicle
+74 tree
+75 vehicle
+76 tree
+77 building
+78 vehicle
+79 tree
+80 tree
+81 building
+82 tree
+83 building
+84 tree
+85 tree
+86 tree
+87 pool
+88 tree
+89 tree
+90 tree
+91 tree
+92 tree
+(d) fixed vocabulary
+Figure S12. The flooded area under the three prompts, with each scene graph drawn in the image plane. The graphs have 127, 112 and 92
+nodes and 273, 111 and 96 relations. Image 7599 of FloodNet [30], CDLA-Permissive 1.0, resized.
+23

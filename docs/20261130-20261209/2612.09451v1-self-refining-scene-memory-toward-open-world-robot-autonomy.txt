@@ -1,0 +1,2235 @@
+1
+Self-Refining Scene Memory toward Open-World
+Robot Autonomy
+Mingjie Zhang1∗, Tengkai Zhuang1∗, Xinlu Yan3, Chengkai Wu1,
+Guiyong Zheng4, Jinni Zhou1, Jie Mei3, Jun Ma1, and Boyu Zhou2†
+Fig. 1.
+Autonomous scene-memory construction and reuse in an open-plan home. (A) Exploration trajectory and functional regions. (B) 3D object–region
+memory. (C) Language-conditioned navigation tasks supported by the same evolving memory.
+Abstract—Persistent scene memory that organizes spatial and
+semantic knowledge is fundamental to long-term robot autonomy.
+However, existing scene memories largely rely on passive observa-
+tions, with limited ability to actively resolve their own knowledge
+gaps. We present SMART (Self-refining Memory for Autonomous
+RoboTs), a closed-loop framework for autonomous construction,
+maintenance, and refinement of open-vocabulary scene memory.
+SMART uses a 3D object–region graph and extracts discrimi-
+native instance descriptors through mask-conditioned attentive
+readout of a single full-image encoding. It maintains reliable
+object memories through context-debiased association, fragment
+merging, and evidence-based lifecycle updates, while organizing
+functional regions using reliable multi-view semantics. To actively
+refine its memory, SMART jointly selects viewpoints to observe
+unexplored space, visually unobserved surfaces, and uncertain
+objects, organizing observations through its evolving region struc-
+ture. On Replica and ScanNet, SMART improves object-memory
+panoptic quality over the strongest baselines by 39.2% and
+†Corresponding author.
+∗These authors contributed equally to this work.
+1Robotics and Autonomous Systems Thrust, The Hong Kong University of
+Science and Technology (Guangzhou), Guangzhou, China.
+2Department of Mechanical and Energy Engineering, Southern University
+of Science and Technology, Shenzhen, China.
+3School of Intelligent Science and Engineering, Harbin Institute of Tech-
+nology, Shenzhen, China.
+4School of Artificial Intelligence, Sun Yat-sen University, Zhuhai, China.
+Emails: zagerzhang@gmail.com, zhouby@sustech.edu.cn.
+131.1%, respectively, achieving up to 4.3× the throughput of the
+fastest baseline. In closed-loop exploration, SMART achieves the
+highest mean memory quality while traveling 11.7% less than the
+shortest-distance baseline. Real-world experiments demonstrate
+autonomous acquisition of 380 objects across nine functional
+regions in over 400 m2 of unknown space. During a separate
+one-hour mission involving 22 object-level changes, SMART
+continuously updates the same memory without resets, achieving
+95.1% success across 184 navigation tasks.
+I. INTRODUCTION
+M
+EMORY is the anchor of intelligence. It transforms
+fleeting sensory inputs into enduring mental models,
+allowing organisms to navigate and act in their environments
+with effortless fluency. For robots, a scene memory that
+accumulates and organizes spatial and semantic knowledge
+is pivotal to higher-level capabilities, including navigation,
+manipulation, and long-horizon planning [1]–[5]. A domestic
+robot, for instance, relies on it to track household items across
+rooms over days. Recent advances in scene memory, par-
+ticularly approaches that accommodate objects and concepts
+beyond predefined categories [2]–[4], [6]–[9], have attracted
+growing attention across robotics and artificial intelligence
+communities.
+arXiv:2612.09451v1  [cs.RO]  6 Dec 2026
+
+
+2
+However, robot intelligence requires more than passively
+accumulating observations within a scene memory; it further
+demands an online, closed-loop process in which the memory
+continuously evolves through self-directed sensing. Human
+cognition offers a natural example: humans selectively attend
+to novel objects and revisit uncertain regions, continuously
+updating their mental maps whenever ambiguity arises. In
+contrast, existing research has largely focused on constructing
+scene memory from accumulated sensory data [2], [6], [7],
+[10], with less attention to how the memory can actively drive
+its own refinement over time. Geometric coverage alone does
+not ensure complete and reliable scene knowledge: objects
+may remain undiscovered, while existing object memories
+may contain uncertain or outdated information. Consequently,
+memory completeness often remains an incidental byproduct
+of the robot’s coverage rather than an explicit objective. To
+address this gap in long-duration autonomy, we advocate for
+a shift in the role of scene memory from a passive record to a
+self-refining core that steers perception and behavior. Realizing
+this shift raises three technical challenges.
+First, a self-refining memory must update at the pace of
+robot action. Encoding object crops separately incurs costs that
+grow with the number of visible objects [2], [6], [8], [11], [12].
+Sharing image-level features reduces repeated encoding [9],
+[13], [14], but extracting discriminative instance descriptors
+from shared features remains challenging. Timely memory
+updates therefore require efficient encoding that preserves
+instance-level discrimination.
+Beyond timely updates, the memory must continuously
+maintain and refine its internal state despite imperfect real-
+world perception and environmental changes. Shared back-
+ground context, occlusion, and viewpoint changes can com-
+promise cross-view object association, leading to fragmented
+memory entries or erroneous instance merging [2], [6], [14].
+The memory must therefore mitigate association errors, con-
+solidate fragmented entries, and retire object states invali-
+dated by environmental changes [6], [8], [15]. At the region
+level, ambiguous semantic observations and unclear geomet-
+ric boundaries make distinct functional regions difficult to
+identify [2], [10], [16], [17]. Without a reliable object–region
+memory, the robot lacks the trustworthy foundation necessary
+to steer subsequent sensing.
+Finally, the memory must leverage its internal states and
+structure to refine itself independently. While existing ex-
+ploration methods guide sensing through geometric coverage
+or spatial semantic uncertainty [18]–[21], these cues do not
+explicitly reveal which object memories are incomplete or
+unreliable. SCOUT [22] considers object-level uncertainty
+and relies on a prior 2D occupancy map, which limits its
+applicability to autonomous memory construction in unknown
+environments. Moreover, selecting observations locally [20]–
+[22] can overlook shared coverage among sensing demands
+and underutilize the region-level structure of memory, leading
+to redundant observations and unnecessary motion. The chal-
+lenge is to identify memory gaps and coordinate the robot’s
+observations to gather the missing evidence.
+Here, we present SMART (Self-refining Memory for Au-
+tonomous RoboTs), an open-vocabulary scene memory that
+recognizes its own knowledge gaps and actively acquires
+evidence to refine itself. Operating entirely onboard in real
+time, SMART continuously integrates incoming sensory ob-
+servations, consolidates its internal state, and steers subsequent
+sensing through its evolving spatial-semantic structure. With
+an open-vocabulary three-dimensional scene graph (3DSG)
+as the structural foundation, SMART makes three technical
+contributions to self-refining scene memory.
+• Single-pass instance semantic encoding. Our analy-
+sis shows that discriminative instance semantics can
+be recovered from shared full-image features through
+appropriate feature aggregation. Motivated by this find-
+ing, we recast instance feature extraction as a single-
+pass attentive readout conditioned on instance masks,
+selectively extracting object-specific semantics without
+redundant per-crop encoding. This design substantially
+reduces the dependence of processing latency on the
+number of visible objects while preserving instance-level
+discrimination, enabling timely memory updates.
+• Reliable
+object–region
+memory
+consolidation. To
+maintain reliable scene memory, we explicitly account
+for uncertainty and bias in incoming observations. At
+the object level, we suppress shared scene- and region-
+level context to improve cross-view instance association,
+and merge fragmented entries by exploiting voxel-level
+competition and repeated association ambiguity. Accu-
+mulated existence evidence further allows the memory
+to retain valid objects and remove outdated entries as
+the environment evolves. At the region level, rather than
+treating all views as equally informative, we assess and
+integrate semantic evidence according to its reliability,
+enabling the identification of distinct functional regions
+even in the absence of explicit geometric boundaries.
+• Hierarchical memory-driven active sensing. To close
+the loop, the memory actively directs sensing using its
+instance-level states and region-level structure. Beyond
+geometric frontiers and visually unobserved surfaces, the
+memory derives object-specific sensing demands from
+existence beliefs and cross-view feature consistency. It
+jointly selects a compact set of viewpoints to address
+these heterogeneous demands, while exploiting its evolv-
+ing region structure for inter-region sequencing and intra-
+region viewpoint refinement.
+We evaluate SMART through fixed-observation bench-
+marks, closed-loop exploration, and physical-robot experi-
+ments. On Replica and ScanNet, SMART improves object-
+memory panoptic quality over the strongest baselines by
+39.2% and 131.1%, respectively, while achieving up to 4.3×
+the throughput of the fastest baseline. On MP3D, SMART
+improves region-memory panoptic quality over the strongest
+baseline by 57.0% and 136.9% under geometry-only and
+semantic-aware evaluation, respectively. Across seven un-
+known indoor scenes, SMART achieves the highest mean
+memory quality on all primary metrics with 11.7% less travel
+than the shortest-distance baseline. Real-world experiments
+demonstrate autonomous acquisition of 380 objects across nine
+functional regions in over 400 m2 of unknown space, with
+
+
+3
+the same memory supporting 21 successful navigation tasks.
+During a separate one-hour mission involving 22 object-level
+changes, SMART continuously revises its memory without
+resets, achieving 95.1% success across 184 navigation tasks.
+Together, these results demonstrate the capability of self-
+refining scene memory to steer robot perception and action
+throughout extended operation.
+II. RELATED WORK
+A. Open-Vocabulary Scene Representation
+Hierarchical 3D scene graphs organize geometry and se-
+mantics into objects, places, and rooms [1], [16], [23]. Re-
+cent scene representation methods incorporate vision-language
+embeddings to enable semantic description and querying be-
+yond predefined categories [7]. ConceptGraphs [6] associates
+segmented RGB-D observations across views and fuses their
+geometry and CLIP [24] descriptors. OpenMask3D [11] uses
+visibility to select views of each 3D instance and pools CLIP
+descriptors from multiscale crops. HOV-SG [2] combines
+CLIP embeddings of the full frame, bounding-box crop, and
+isolated mask. ConceptFusion [12] independently encodes the
+full image and region crops, fusing global and local descriptors
+to construct pixel-aligned features. Cropping gives the encoder
+a focused view of each object, at the cost of repeated inference
+across instances and, in some approaches, across crops of the
+same instance.
+Full-image feature sharing reduces repeated encoding across
+object instances. VLMaps [9] projects LSeg [25] features into
+a spatial map. Such dense representations preserve spatial
+detail at the cost of storing features at many locations. Open-
+Fusion [13] integrates SEEM [26] region embeddings with a
+volumetric reconstruction. FindAnything [14] averages shared
+dense CLIP features over pixels assigned to each tracked
+segment, storing one descriptor per segment in its volumetric
+submaps. However, extracting discriminative instance descrip-
+tors from shared image features remains challenging.
+In contrast, SMART employs mask-conditioned attentive
+readout to extract discriminative instance descriptors from
+shared full-image features without repeated per-crop encoding.
+B. Persistent Scene Memory
+Object-centric mapping requires an observation to be as-
+sociated with the correct instance across viewpoints. Con-
+ceptGraphs [6] associates observations using geometric and
+semantic similarity, while HOV-SG [2] merges geometrically
+overlapping 3D segments and aggregates their semantic fea-
+tures. Occlusion, changing viewpoints, and shared background
+context can weaken these cues and lead to fragmented tracks or
+incorrect associations. OpenVox [27] maintains a probabilistic
+instance-level voxel representation, RAZER [28] aggregates
+evidence across space and time for panoptic reconstruction,
+and OVI-MAP [29] integrates class-agnostic instances in-
+crementally before assigning semantic descriptors. However,
+updating individual entries does not resolve fragmentation
+when observations of the same object are assigned to separate
+entries.
+When a previously observed object moves, disappears, or
+reappears, the memory must also revise its stored state. Dy-
+namic Scene Graphs [1] provide a hierarchy for representing
+dynamic environments. DualMap [8] checks object states and
+updates its open-vocabulary map during navigation, and Allu
+et al. [15] first build a geometric map and then monitor object
+changes within it. Reliable memory maintenance requires
+assessing whether an object remains at its stored location and
+whether further observations are needed.
+At the region level, Bormann et al. [30] compare occupancy-
+map segmentation methods based on distance transforms,
+Voronoi graphs, and morphology. Hydra [16] partitions a free-
+space graph using clearance and connectivity, HOV-SG [2]
+uses wall cues in a top-down projection, and IRS [31] uses
+LiDAR-derived room priors to organize the scene graph.
+Clio [17] groups scene elements according to a specified task,
+while Point2Graph [10] infers structure from a scene-level
+reconstruction. In open-plan interiors, distinct functional areas
+can share continuous free space. With few physical cues to
+their boundaries, online partitioning must combine semantic
+observations that may be ambiguous or span multiple areas.
+SMART uses context-debiased association and fragment
+merging to maintain cross-view instance consistency. Accu-
+mulated existence evidence governs confirmation and removal,
+and sufficiently uncertain entries can prompt targeted ob-
+servations. At the region level, SMART integrates reliable
+multi-view semantics into an evolving free-space topology to
+identify task-independent functional regions, even in open-plan
+spaces.
+C. Active Perception and Exploration
+Traditional exploration methods primarily pursue geometric
+coverage. Frontier-based exploration [32] targets boundaries
+between known and unknown space, while FUEL [18] and
+TARE [19] improve coverage efficiency through hierarchical
+planning. STAR-Searcher [33] further incorporates surface
+inspection to support target detection. Semantic exploration
+extends geometric objectives by considering semantic un-
+certainty or information gain [20], [21], while object-goal
+navigation exploits semantic cues for target search [34], [35].
+However, these objectives do not explicitly characterize the
+existence or identity uncertainty of individual object memo-
+ries. Recent methods leverage structured scene representations
+to guide target-specific exploration [14], revisit ambiguous ob-
+jects using a prior 2D occupancy map [22], or infer unobserved
+semantic structure [36]. In initially unknown environments,
+self-refining scene memory requires both the representation
+and its sensing demands to evolve online.
+Beyond determining what to observe, active exploration
+requires efficient viewpoint selection and organization. Next-
+best-view and receding-horizon methods select observations
+based on local information gain or utility [37], [38], while
+hierarchical exploration methods coordinate global visitation
+and local observation planning [18], [19], [33], [39]. However,
+optimizing the visitation order of a fixed viewpoint set cannot
+eliminate redundant viewpoints that cover the same sensing
+demands.
+
+
+4
+Fig. 2.
+Overview of SMART. Online object–region memory maintenance and memory-driven active sensing form a closed loop. The evolving memory
+directs subsequent observations, which in turn refine it.
+In contrast, SMART derives sensing demands from geo-
+metric frontiers, visually unobserved surfaces, and uncertain
+object memories. It jointly selects a compact set of viewpoints
+through set-cover optimization and leverages its evolving
+functional regions to coordinate observations across spatial
+scales, closing the loop between memory refinement and active
+sensing.
+III. OVERVIEW
+A. Problem Formulation
+We consider a mobile robot equipped with LiDAR and an
+RGB-D camera operating in initially unknown and potentially
+changing environments. Through interaction with its surround-
+ings, the robot incrementally acquires spatial and semantic
+information to construct and update its scene memory.
+The scene memory comprises an incremental metric map,
+an object memory pool Mo, and an open-vocabulary object–
+region graph G = (Vo∪Vr, Eor). The metric map distinguishes
+free, occupied, and unknown space, while the memory pool
+maintains both confirmed entries and object hypotheses. Con-
+firmed entries constitute the object nodes Vo ⊆Mo, storing
+instance geometry, open-vocabulary descriptors, and existence
+beliefs. Region nodes Vr represent spatially connected func-
+tional areas, and edges Eor ⊆Vo×Vr encode object-to-region
+membership. Our objective is to enable the scene memory to
+continuously improve its completeness and reliability while
+adapting to environmental changes. To this end, the memory
+must use its internal states and structure to guide subsequent
+sensing toward unresolved knowledge gaps while reducing
+redundant observations and motion.
+B. System Architecture
+SMART realizes self-refining scene memory through two
+coupled processes operating entirely onboard the robot
+(Fig. 2). Online object–region memory maintenance (Sec. IV)
+integrates LiDAR measurements into the metric map and ex-
+tracts instance descriptors from RGB-D observations through
+single-pass attentive readout. Object entries are continuously
+consolidated through context-debiased association, fragment
+merging, and belief-guided lifecycle updates, while reliable
+multi-view semantics guide functional region partitioning.
+Memory-driven active sensing (Sec. V) derives sensing de-
+mands from geometric frontiers, visually unobserved surfaces,
+and uncertain object memories. SMART jointly selects view-
+points to address these demands and organizes observations
+through inter-region sequencing and intra-region viewpoint
+refinement. Newly acquired observations continuously update
+the same memory, closing the loop between memory refine-
+ment and active sensing. When no executable sensing goal
+remains, active acquisition pauses, while memory mainte-
+nance continues during downstream tasks such as language-
+conditioned navigation.
+
+
+5
+Fig. 3.
+Online object memory maintenance. The upper panel shows single-pass attentive readout and depth back-projection. The lower panel shows
+context-debiased association, voxel-consistent fragment merging, and belief-guided lifecycle updates.
+IV. ONLINE OBJECT–REGION MEMORY MAINTENANCE
+SMART maintains its object–region memory through two
+complementary processes. At the object level, it combines
+instance descriptors and geometry from each RGB-D frame to
+update persistent object entries (Fig. 3). At the region level,
+it integrates reliable multi-view semantics on an incrementally
+updated free-space topology graph and links confirmed objects
+to the resulting regions (Fig. 4).
+A. Single-Pass Attentive Readout
+Instance descriptors encode the semantics of object memory
+entries and must distinguish different object instances. En-
+coding individual object crops separately incurs computation
+that grows with the number of instances, whereas sharing
+image-level features risks mixing neighboring objects and
+background context into the target representation. Our key
+observation is that tokens from a single full-image vision
+encoder already contain discriminative instance semantics. The
+challenge is to recover these semantics selectively for each
+object.
+Given an RGB-D observation (I, D), the RGB image I
+feeds two processing branches. YOLOE in prompt-free mode
+(YOLOE-PF) [40] produces N instance masks {M n}N
+n=1,
+and the vision–language encoder SigLIP2 [41] encodes the
+full image once. We resize and discretize each instance mask
+onto the patch grid to obtain f
+M n, which conditions SigLIP2’s
+pretrained multihead attention pooling (MAP) head (Fig. 3,
+top). The resulting descriptor f n is computed as
+Z = Evision(I) = {zu}u∈U,
+f n = norm
+h
+HMAP(Z; f
+M n)
+i
+,
+(1)
+where Evision denotes the vision encoder, U is the patch-grid
+index set, HMAP is the mask-conditioned MAP head, and
+norm denotes L2 normalization.
+The mask restricts feature aggregation to instance-aligned
+patches, whose tokens already incorporate full-image context
+through self-attention. Unlike uniform feature averaging within
+each view in FindAnything [14], SMART uses the MAP head
+to assign content-dependent attention weights to the selected
+tokens. Descriptors for all detected instances are extracted in
+a single batch from the shared token map.
+The instance masks are back-projected using the depth
+image D to recover their 3D geometric support, which is
+further refined through DBSCAN clustering and voxel down-
+sampling. Each instance observation is represented as ˆon =
+( ˆPn, Kn, f n), where ˆPn is the processed point cloud, Kn is
+its set of occupied voxel keys, and f n is the corresponding
+semantic descriptor. These observations provide geometric and
+semantic evidence for subsequent object association, multi-
+view fusion, and belief-guided lifecycle updates.
+B. Object Memory Consolidation
+To remain trustworthy under imperfect perception and en-
+vironmental dynamics, SMART maintains an object memory
+pool Mo = {O1, . . . , OK}, including both confirmed entries
+and hypotheses. Each entry Ok = (Sk,¯f k, Zk, Lk, ℓk) main-
+tains voxel geometry Sk, a fused open-vocabulary descriptor
+¯f k, a prototype bank Zk of representative descriptors, exis-
+tence log-odds Lk, and a lifecycle state ℓk. SMART updates
+and consolidates these entries through context-debiased asso-
+ciation, voxel-consistent fragment merging, and belief-guided
+lifecycle management (Fig. 3, bottom).
+
+
+6
+Context-debiased association and fusion. Vision–language
+descriptors capture both object appearance and surrounding
+context, making distinct objects in similar environments dif-
+ficult to distinguish across views. We therefore use context
+debiasing before association to suppress components shared
+across the scene and, when available, within the current region.
+Let (µg, σg) and (µr, σr) denote the running per-dimension
+means and standard deviations of global and regional ob-
+servation descriptors, respectively. We update the means and
+variances using exponential moving averages. When both sets
+of statistics are available, we define
+ψ(f, r) =
+f −µg −µr
+q
+(σ2g + σ2r)/2 + ϵ
+,
+(2)
+where operations are element-wise and ϵ > 0 ensures numer-
+ical stability. Regional context is determined by the nearest
+region center. When only one set of statistics is available, we
+use its mean and variance for standardization. When neither
+set is available, we compute cosine similarity directly from
+the original descriptors.
+For observation n and memory entry k, geometric overlap
+and context-debiased appearance similarity are defined as
+gnk = |Kn ∩Sk|
+|Kn|
+,
+(3)
+ank = cos
+ ψ(f n, r(n)), ψ(¯f k, r(n))
+
+,
+(4)
+where Sk contains the voxels assigned to entry k under the
+competitive ownership rule described below, and r(n) denotes
+the regional context of the incoming observation, shared by
+both descriptors during debiasing. Among available entries
+satisfying gnk
+≥τg and ank
+≥τa, we select the one
+maximizing snk = λggnk + λaank. Each entry can match
+at most one observation per frame. If no valid match exists,
+the observation initializes a new hypothesis.
+Matched observations update both geometric and semantic
+evidence. The fused descriptor at frame t is updated as
+¯f k
+t = norm
+ W k
+t−1¯f k
+t−1 + wn
+t f n
+,
+(5)
+where wn
+t = | ˆPn| weights each observation by its number of
+valid 3D points, and W k
+t = W k
+t−1 + wn
+t is the accumulated
+weight. Each entry also maintains a bounded prototype bank
+Zk = {zk,a}Nk
+a=1, with Nk ≤Nproto. If the maximum cosine
+similarity between an incoming descriptor and the stored
+prototypes exceeds τproto, SMART replaces the most similar
+prototype only when the new observation has more 3D support
+points than the observation that produced that prototype. If
+no stored prototype exceeds the similarity threshold, SMART
+adds the descriptor when capacity permits or replaces the
+prototype with the highest mean cosine similarity to all other
+stored prototypes when the bank is full. The fused descriptor
+supports association and open-vocabulary retrieval, while the
+prototype bank preserves diverse cross-view appearances for
+subsequent identity-uncertainty estimation.
+Voxel-consistent fragment merging. Even with context debi-
+asing, frame-wise association can fragment a single physical
+object into multiple memory entries. Competition for shared
+geometric support and repeated association ambiguity provide
+complementary evidence of fragmentation. We exploit these
+cues to identify candidate pairs for merging.
+The first cue arises when multiple object entries compete
+for the same voxels. For each occupied voxel v, ownership
+evidence ξk
+v,t accumulates from observations associated with
+entry k. The voxels assigned to entry k are Sk = {v |
+k = arg maxj ξj
+v,t}. Each voxel has a single owner, and the
+evidence for competing entries is retained. For a pair (Oi, Oj),
+let N vox
+ij
+denote the number of voxels for which the pair
+comprises the two strongest ownership hypotheses. The voxel
+competition ratio is defined as
+ρvox
+ij
+=
+N vox
+ij
+max(|Si|, |Sj|).
+(6)
+The pair becomes a merge candidate when both N vox
+ij
+≥N vox
+min
+and ρvox
+ij
+≥τvox hold. Persistent competition also makes the
+pair a merge candidate if its historical peak ratio reaches τvox,
+voxel competition has been recorded in multiple updates, and
+at least one voxel is still contested in the current update.
+The second cue arises from repeated association ambiguity,
+where fragmented entries repeatedly compete to explain the
+same incoming observation. SMART increments a pairwise
+ambiguity count whenever two entries rank as the two highest-
+scoring association candidates and both satisfy the geometric-
+overlap requirement. The pair becomes a merge candidate
+when this count reaches its threshold.
+Candidates identified through either cue undergo a common
+verification procedure. SMART rejects pairs with insufficient
+observation history, embedding similarity below τmerge, or
+repeated evidence that the two entries were observed together
+as distinct instances. For each verified pair, the entry with
+larger geometric support absorbs the other, consolidating voxel
+ownership, geometry, and prototype banks. Descriptors are
+fused according to Eq. (5), and existence log-odds are com-
+bined in proportion to geometric support. The retained entry
+remains Confirmed if either entry was already Confirmed, and
+the absorbed entry is removed from the memory pool.
+Belief-guided lifecycle. Association and fragment merging
+maintain object identity across observations. Newly initialized
+entries may arise from erroneous detections, and previously
+confirmed entries may become obsolete as the environment
+evolves. We therefore maintain an existence belief for each
+entry by accumulating observational evidence.
+An association match provides positive evidence (Hit). An
+unmatched Hypothesis receives negative evidence (VisMiss)
+only when its stored geometric support lies within the camera
+FoV and reliable sensing range and is not substantially oc-
+cluded. For an unmatched Confirmed entry, the observed depth
+must also indicate that its expected support has been cleared.
+Other unmatched observations are inconclusive (Unobserved).
+Following the log-odds formulation of probabilistic map-
+ping [42], the existence belief is updated as
+Lk
+t = clip
+ Lk
+t−1 + ∆Lk
+t
+
+,
+∆Lk
+t =
+
+
+
+
+
+∆Lhit,
+Hit,
+∆Lmiss,
+VisMiss,
+0,
+Unobserved,
+pk
+t = sigmoid(Lk
+t ),
+(7)
+
+
+7
+Fig. 4. Reliability-aware region partitioning. Free-space topology construction, reliability-aware semantic fusion, and distribution-aware partitioning organize
+explored space into functional regions.
+where t indexes entry updates, clip clamps the log-odds to
+the configured bounds, and pk
+t denotes the probability that
+the object remains present at its stored geometric support,
+with sigmoid(x) = 1/(1 + e−x). The increments ∆Lhit > 0
+and ∆Lmiss < 0 encode positive and negative evidence,
+respectively.
+New entries are initialized as Hypothesis with prior log-
+odds Lprior. A hypothesis is promoted to Confirmed when
+pk
+t > 0.5 and its existence entropy satisfies hexist
+k
+< τexist
+(Eq. (13)). Once confirmed, an entry retains that state until
+removal. Entries are removed from Mo when pk
+t ≤τremove,
+allowing negative evidence to accumulate before removal. Hy-
+potheses satisfying neither criterion remain in memory pend-
+ing further evidence, with high-entropy hypotheses prompting
+active existence verification. Confirmed entries constitute the
+persistent object nodes Vo and continue to be verified as new
+observations arrive. The uncertainty maintained within object
+memory provides internal feedback for subsequent sensing
+(Sec. V).
+C. Reliability-Aware Region Partitioning
+Beyond object-level memory, persistent scene memory re-
+quires region-level organization. In open-plan environments,
+functionally distinct areas often lack explicit physical bound-
+aries, making semantic information essential for region par-
+titioning. However, semantic evidence from individual views
+can be ambiguous, particularly when multiple functional areas
+appear in the same observation. We therefore maintain a free-
+space topology graph and refine it into functional regions by
+integrating reliable multi-view semantic evidence (Fig. 4).
+Free-space topology graph construction. We incrementally
+construct a sparse topology graph T
+= (N, A) over the
+explored free space. The graph is constructed on a horizon-
+tal slice above typical furniture height to retain structural
+boundaries while reducing interference from floor and fur-
+niture. Nodes N are sampled from free space, and edges
+A are collision-free Delaunay connections. Using a distance
+field, we assign each edge eij a minimum-clearance score
+wij = minx∈γij dclr(x), where dclr(x) denotes obstacle clear-
+ance and γij connects nodes i and j. Small values indicate
+geometric bottlenecks such as doorways. A separate navigation
+graph Gnav, aligned with the robot’s navigation plane, provides
+A* path-cost estimates for subsequent observation planning.
+Reliability-aware semantic node fusion. Individual views
+may contain nondiscriminative content such as floor patches
+or cover multiple functional areas, making their semantic
+evidence ambiguous. We reuse the shared image representation
+from the visual frontend and remove floor patches before
+mask-based pooling to obtain a view descriptor ev. We com-
+pare the view descriptor ev with SigLIP2 text embeddings
+{rk}Kr
+k=1 of predefined region categories to compute the cate-
+gory distribution and its normalized entropy
+pv(k) =
+exp(ℓvk)
+PKr
+k′=1 exp(ℓvk′)
+,
+(8)
+H(pv) = −
+1
+log Kr
+Kr
+X
+k=1
+pv(k) log pv(k),
+(9)
+where ℓvk is the similarity logit under the native SigLIP2
+scaling. Views with H(pv) > τH are excluded from region-
+level semantic fusion.
+Since viewing geometry further affects semantic reliability,
+we fuse the retained descriptors at each topology node i as
+hi = norm
+
+X
+v∈b
+Oi
+ωdist
+iv ωang
+iv ev
+
+,
+(10)
+where
+b
+Oi contains reliable views from which node i is
+geometrically visible. The distance weight ωdist
+iv
+downweights
+observations that are too near or too far, while the angular
+weight ωang
+iv
+favors observations in which the node is closer
+to the optical axis. The resulting embedding hi summarizes
+the accumulated semantic evidence at node i (Fig. 4, lower
+center). When no reliable view is available, a node retains its
+existing embedding or remains without a semantic descriptor.
+
+
+8
+Fig. 5.
+Memory-driven active sensing. The online object–region memory supplies sensing demands for candidate viewpoint generation and joint selection.
+Its region structure guides observation planning and closed-loop execution. Yellow and gray symbols denote selected and unselected viewpoints, respectively.
+Distribution-aware region partitioning. Region partitioning
+first identifies geometric bottlenecks by removing edges with
+wij < τw, yielding connected geometric blocks. Small compo-
+nents are absorbed into neighboring larger blocks according to
+topology and clearance-based affinity. These blocks establish
+spatially coherent partitions but cannot resolve functional
+boundaries within connected open-plan space.
+Within each block, we compare node embeddings hi with
+region-category text embeddings to obtain category distribu-
+tions si. Retaining the full distribution rather than its Top-1
+label preserves semantic uncertainty. For neighboring nodes i
+and j, we define the base semantic edge score dij = 1−s⊤
+i sj
+and node confidence qi = maxk si(k). The confidence-aware
+edge score is
+δij = max(0, dij)
+
+1 + α(1 −min(qi, qj))
+
+.
+(11)
+The base score is small when both nodes strongly support the
+same functional category. The coefficient α ≥0 controls the
+strength of the low-confidence penalty, reducing the likelihood
+that uncertain semantic evidence bridges distinct functional
+regions.
+Edges with δij
+≥τs are removed, and the remaining
+connected components form semantic partitions. Small com-
+ponents are absorbed into adjacent regions through topology-
+constrained refinement. This block-wise process preserves
+spatial connectivity while allowing functional boundaries to
+emerge from accumulated evidence without prescribing the
+number of regions (Fig. 4, lower right).
+The resulting partitions form the persistent region-memory
+set Mr = {R1, . . . , RM}, with each entry represented as
+Rm = (cm, hr
+m, yr
+m, Fm), where cm is the clearance-weighted
+center, hr
+m the normalized mean embedding of its topology
+nodes, yr
+m the inferred functional label, and Fm the ground-
+plane footprint. While the predefined vocabulary supports par-
+titioning and evaluation, the stored embedding enables open-
+vocabulary retrieval. Regions are matched across updates by
+footprint overlap and center distance to preserve their temporal
+identities. The resulting regions constitute Vr, and confirmed
+objects are attached through spatial footprint membership,
+completing the online object–region graph. This structure
+enables subsequent sensing coordination across spatial scales
+(Sec. V).
+V. MEMORY-DRIVEN ACTIVE SENSING
+To continuously refine itself, SMART turns gaps in its
+current memory into actionable sensing demands, jointly se-
+lects viewpoints to address them, and uses its evolving region
+structure to organize observations across spatial scales (Fig. 5).
+Newly acquired evidence updates the memory and determines
+subsequent sensing demands, closing the loop between mem-
+ory and action.
+A. Introspective Sensing-Demand Derivation
+To build and refine itself from scratch in unknown en-
+vironments, the memory must both discover new entities
+and resolve ambiguities within already observed ones. The
+memory represents these deficits as the union of three spatial
+sensing-demand sets
+Y = Yf ∪Yu ∪Yo,
+(12)
+where geometric-frontier demands Yf mark boundaries be-
+tween known free space and unknown space, unobserved-
+surface demands Yu target LiDAR-mapped surfaces that the
+limited-FoV RGB-D camera has yet to observe, and uncertain-
+object demands Yo verify memory entries whose existence or
+cross-view identity remains uncertain (Fig. 5, upper row).
+
+
+9
+Uncertain-object demands target previously observed ob-
+jects that require further evidence to verify their existence or
+identity. For an object memory entry Ok, the belief-guided
+lifecycle model maintains an existence probability pk, while
+the prototype bank Zk = {zk,a} preserves representative
+descriptors observed from distinct views. We use these states
+to define existence and identity uncertainty
+hexist
+k
+= −pk log2 pk −(1 −pk) log2(1 −pk),
+hid
+k = 1 −mina<b cos(zk,a, zk,b)
+2
+,
+|Zk| ≥2.
+(13)
+Existence uncertainty is high when the accumulated evidence
+leaves the object’s presence unresolved. Identity uncertainty
+measures the disagreement between the least similar pair of
+representative descriptors, indicating potential inconsistencies
+in cross-view object identity.
+A hypothesis generates an existence-related demand when
+hexist
+k
+≥τexist. A confirmed entry generates an identity-related
+demand when it contains at least two prototypes and hid
+k > τid.
+Once sufficient uncertainty history is available, we additionally
+require |sk| > τtrend, where sk is the slope of a line fitted to
+recent identity-uncertainty estimates. This suppresses repeated
+verification of entries whose identity uncertainty has stabilized.
+The uncertain-object demand set is Yo = Yexist ∪Yid.
+Direct voxel-wise visibility evaluation is computationally
+expensive, whereas overly coarse aggregation may obscure the
+spatial extent of sensing demands. We therefore use principal
+component analysis (PCA) to recursively partition extended
+frontiers and visually unobserved surfaces into compact lo-
+cal units compatible with the camera FoV, while retaining
+sparse 3D support samples. Uncertain-object demands reuse
+the geometric support of their corresponding memory entries.
+Each demand is represented as yj = (pj, Sj), where pj is its
+spatial anchor and Sj contains sparse 3D support samples for
+visibility evaluation. This unified representation enables joint
+viewpoint selection across heterogeneous sensing demands.
+B. Joint Viewpoint Selection
+Multiple sensing demands may be observable from the
+same camera pose. Generating a separate viewpoint for each
+demand would therefore introduce redundant observations
+and unnecessary motion. SMART instead jointly evaluates
+candidate viewpoints and selects a compact set that covers
+the current actionable demands (Fig. 5, upper row).
+Candidate viewpoint coverage evaluation. Candidate navi-
+gation positions are sampled from the navigation graph Gnav
+around demand anchors and their projected geometric support.
+Candidate yaw angles are enumerated at each retained posi-
+tion, forming a viewpoint set B = {vi}Nb
+i=1, where vi = (xi, θi)
+specifies a candidate position and viewing direction. We
+construct a binary visibility matrix A ∈{0, 1}Nb×|Y|, where
+Aij = 1 indicates that viewpoint vi covers demand yj.
+Coverage is evaluated using the 3D support samples Sj
+rather than the demand anchor alone. A viewpoint covers
+a demand only if it is reachable and at least one support
+sample lies within the camera’s sensing range and FoV with an
+unobstructed line of sight. Demands observable from at least
+one feasible candidate form the actionable subset
+eY =
+(
+yj ∈Y
+
+X
+i
+Aij > 0
+)
+.
+(14)
+Candidate viewpoints covering no actionable demands are
+discarded. The retained viewpoints and their visibility matrix
+over actionable demands are denoted by eB and eA, respectively.
+Demands without feasible viewpoints remain unresolved in
+memory and may become actionable as exploration progresses.
+Cost-aware set-cover optimization. To reduce redundant
+observations while accounting for travel and consistency be-
+tween planning cycles, we formulate viewpoint selection as
+lexicographic set cover. Let bi ∈{0, 1} indicate whether
+vi ∈eB is selected. Its secondary cost ci combines a bounded,
+normalized displacement from the robot’s current position with
+a preference for viewpoints near those selected in the previous
+cycle. The optimization is
+lexmin
+b
+ X
+i
+bi,
+X
+i
+cibi
+!
+s.t.
+X
+i
+eAijbi ≥1,
+∀yj ∈eY,
+bi ∈{0, 1}.
+(15)
+We first minimize the number of selected viewpoints and then
+minimize their total cost under the resulting cardinality bound.
+We approximately solve both stages with time-limited CP-SAT
+optimization [43].
+The resulting viewpoint set is denoted by B⋆, with selected
+indices I⋆. Each actionable demand is assigned to a selected
+viewpoint that covers it, choosing the viewpoint closest to its
+anchor when multiple selected viewpoints provide coverage.
+Let ϕ(j) denote the selected viewpoint index assigned to
+demand yj. The demands assigned to viewpoint i form
+Ei =
+n
+yj ∈eY | ϕ(j) = i
+o
+.
+(16)
+Assigning demands to each selected viewpoint lets SMART
+replace it during refinement with an alternative that retains
+sufficient coverage.
+C. Region-Guided Observation Planning
+To efficiently address demands across the environment, the
+memory exploits its evolving region structure Vr to organize
+observations hierarchically (Fig. 5, lower row). Each selected
+viewpoint is assigned to a functional region based on its spatial
+location. Regions with selected viewpoints are active for the
+current acquisition cycle.
+Inter-region sequencing. At the inter-region level, the mem-
+ory orders active regions globally to establish a coherent long-
+horizon acquisition sequence. Let R ⊆Vr denote the active
+regions and B⋆
+a the selected viewpoints assigned to region a.
+We estimate inter-region transition costs from A* paths
+between selected viewpoints on the navigation graph Gnav.
+For regions a and b, let
+Cab = {dnav(xi, xj) | vi ∈B⋆
+a, vj ∈B⋆
+b}
+(17)
+
+
+10
+denote the finite path costs between their associated view-
+points. When Cab is nonempty, the inter-region transition cost
+is DR
+ab = Pρ(Cab), where Pρ denotes the empirical ρ-quantile.
+If no viewpoint pair is connected by a feasible path, the
+transition is infeasible. The start cost DR
+0,a uses the same
+quantile of finite path costs from the robot’s current position
+to the reachable selected viewpoints in region a.
+Starting from the robot’s current pose, represented by a
+virtual start node indexed by 0, the global region sequence
+is determined by
+π⋆
+R = arg
+min
+π∈Π(R)
+
+DR
+0,π1 +
+|R|−1
+X
+k=1
+DR
+πk,πk+1
+
+,
+(18)
+Here Π(R) contains the candidate visiting sequences of active
+regions. We exclude infeasible transitions and solve the open-
+route asymmetric traveling-salesman problem using an LKH-
+based solver [44].
+The global route determines which functional region to
+attend to next and limits unnecessary transitions between
+regions, leaving the choice of individual observation poses to
+local refinement.
+Intra-region viewpoint refinement. SMART refines the ob-
+servation sequence for the first scheduled region r⋆= π⋆
+R,1.
+Each selected viewpoint can be replaced by an alternative from
+the shared candidate pool that covers a sufficient fraction of
+its assigned demands.
+Let I⋆
+r⋆index the selected viewpoints in the current region
+with nonempty assigned demand sets Ei, and let NL = |I⋆
+r⋆|.
+Let C(vl) denote the actionable demands observable from
+a retained candidate vl. For each i ∈I⋆
+r⋆, the admissible
+substitutes are
+Qi =
+
+vl ∈eB
+
+|C(vl) ∩Ei|
+|Ei|
+≥γ
+
+,
+(19)
+where γ ∈(0, 1] specifies the minimum retained fraction of
+the assigned demands. The region structure groups observation
+responsibilities, and a substitute may lie outside r⋆if it
+satisfies the coverage constraint. Any unresolved demands are
+reconsidered after subsequent memory updates.
+The memory jointly selects one representative viewpoint
+ui ∈Qi from each group and optimizes their visiting order
+πL by minimizing
+(π⋆
+L, {u⋆
+i }) = arg
+min
+π, ui∈Qi
+h
+λ0d(u0, uπ1)
++
+NL−1
+X
+k=1
+d(uπk, uπk+1)
++ cT(uπNL)
+i
+,
+(20)
+where u0 denotes the current robot pose and d(u, v) =
+dnav(x(u), x(v)) is the A* path cost between viewpoints on
+Gnav. The weight λ0 ≥1 emphasizes the initial transition to
+prioritize the next observation under closed-loop replanning.
+The selected executable viewpoints in the next scheduled
+region form the terminal set QT. The terminal cost is defined
+as
+cT(u) =
+(
+min
+v∈QT d(u, v),
+QT̸ = ∅,
+0,
+otherwise.
+(21)
+This look-ahead term encourages the local sequence to con-
+clude near a favorable transition to the next region. The
+resulting generalized traveling-salesman problem is solved
+using the GLKH heuristic [45].
+Inter-region sequencing reduces unnecessary transitions be-
+tween regions, while intra-region refinement allows viewpoints
+to be replaced with more efficient alternatives under coverage
+constraints.
+D. Closed-Loop Execution and Replanning
+The memory continuously refines itself through interaction
+with the environment (Fig. 5). In each planning cycle, SMART
+executes only the first viewpoint in the refined local sequence
+and continuously integrates incoming LiDAR and RGB-D ob-
+servations into the geometric map and object–region memory.
+As the memory evolves, resolved demands disappear, newly
+revealed gaps can generate demands, and region assignments
+can change.
+SMART replans when the current viewpoint is reached or
+invalidated. During execution, changes in geometric frontiers
+or unobserved surfaces trigger viewpoint updates, with the
+current goal retained whenever it remains valid. Each new
+observation planning cycle performs joint viewpoint selection
+and region-guided observation planning using the updated
+memory. Active acquisition pauses when no executable goal
+remains, while memory updates continue during downstream
+tasks.
+For physical execution, SMART refines the viewing direc-
+tion to maximize coverage of the assigned demands, then
+plans mobile-base motion [35] and tracks the resulting tra-
+jectory [46].
+VI. SCENE MEMORY EXPERIMENTS
+To isolate memory maintenance from active sensing, we first
+evaluated SMART under fixed, temporally ordered RGB-D ob-
+servations from Replica [47], ScanNet [48], and Matterport3D
+(MP3D) [49]. The evaluation examines object-memory fidelity,
+processing efficiency, and functional region organization. The
+fixed-observation benchmarks, frontend timing tests, and sim-
+ulated exploration experiments (Sec. VII) ran on an Intel
+Core i5-13600KF CPU and an NVIDIA GeForce RTX 3090
+Ti GPU. The fixed-observation and exploration benchmarks
+weight scenes equally.
+A. Object Memory Evaluation Setup
+Following HOV-SG [2], we evaluate object memory on eight
+Replica scenes (office0–office4 and room0–room2) and five
+ScanNet scenes (scene0011 00, scene0050 00, scene0231 00,
+scene0378 00, and scene0518 00). All methods process RGB-
+D frames in temporal order with stride 10. ConceptGraphs [6],
+HOV-SG [2], and DualMap [8] serve as baselines under the
+same semantic and instance evaluation protocol.
+SMART uses YOLOE-11L-PF for instance segmentation
+and SigLIP2 So400m/16 NaFlex with 768 image patches
+for feature extraction. Association uses τg = 0.20, τa =
+0.50, λg
+= 0.30, and λa
+= 0.70. The prototype bank
+
+
+11
+Fig. 6.
+Object-memory quality and frontend efficiency. (i) Qualitative comparison in ScanNet scene 0050_00. (ii) Memory quality and throughput
+normalized to the best method per metric and dataset. (iii) Frontend latency versus object count (left) and semantic quality versus frontend efficiency (right).
+In the right plot, bubble area represents instance quality and all three scores are normalized to SMART.
+TABLE I
+OBJECT-MEMORY QUALITY AND THROUGHPUT.
+Dataset Method
+mIoU∗↑PQ ↑
+SQ ↑
+RQ ↑mAP ↑mIoU ↑F-mIoU ↑mAcc ↑FPS ↑
+Replica
+ConceptGraphs [6]
+0.1788
+0.1508 0.7618 0.1986 0.1879
+0.3126
+0.3964
+0.3927
+0.5695
+HOV-SG [2]
+0.1948
+0.0877 0.7394 0.1191 0.0912
+0.3047
+0.4465
+0.3537
+< 0.1
+DualMap [8]
+0.2549
+0.2598 0.7539 0.3458 0.1923
+0.3691
+0.5535
+0.4281
+2.0582
+SMART
+0.3047
+0.3617 0.7989 0.4533 0.2783
+0.4077
+0.6426
+0.5064
+8.6445
+ScanNet
+ConceptGraphs [6]
+0.0996
+0.0343 0.7334 0.0463 0.1025
+0.2892
+0.3511
+0.3632
+0.4653
+HOV-SG [2]
+0.1449
+0.0192 0.7325 0.0262 0.0574
+0.2627
+0.3886
+0.3217
+< 0.1
+DualMap [8]
+0.1399
+0.1358 0.7217 0.1874 0.1443
+0.2618
+0.2864
+0.3573
+2.8235
+SMART
+0.2906
+0.3139 0.8055 0.3894 0.3333
+0.4784
+0.5798
+0.5727 12.0432
+retains up to eight descriptors with τproto = 0.90. Frag-
+ment merging uses N vox
+min = 15, τvox = 0.25, τmerge =
+0.55,
+and
+an
+association-ambiguity
+count
+threshold
+of
+2. Lifecycle parameters (Lprior, ∆Lhit, ∆Lmiss, τremove) are
+(−1.1, 1.0, −0.2, 0.08) for Replica and (−2.1, 0.7, −0.5, 0.10)
+for ScanNet, reflecting their different observation characteris-
+tics. Both use τexist = 0.82. We also use the ScanNet lifecycle
+settings in simulated exploration and real-world deployment.
+We report mIoU∗, mIoU, frequency-weighted mIoU (F-
+mIoU), and mean class accuracy (mAcc). We exclude invalid
+or ignored ground-truth points. Predictions of ignored cate-
+gories at valid points contribute zero IoU to mIoU∗.
+Let IoUc denote the point-based IoU for class c, and let Cgt
+and Cpred denote the ground-truth and predicted class sets. We
+compute
+mIoU =
+P
+c∈Cgt IoUc
+|Cgt|
+,
+mIoU∗=
+P
+c∈Cgt∪Cpred IoUc
+|Cgt ∪Cpred|
+.
+(22)
+F-mIoU weights class IoUs by ground-truth point frequency,
+and mAcc averages per-class accuracy.
+For instance evaluation, we assign predicted instance IDs
+to ground-truth evaluation points by KNN voting. Following
+Kirillov et al. [52], we match same-class instances one-to-one
+at point-based IoU above 0.5. Let M denote the matched pairs,
+and let TP, FP, and FN count matches, unmatched valid pre-
+dictions, and unmatched ground-truth instances, respectively.
+We compute segmentation quality (SQ), recognition quality
+
+
+12
+TABLE II
+FRONTEND ENCODING COMPARISON.
+Dataset Encoding
+Method
+mIoU∗↑PQ ↑mAP ↑mIoU ↑F-mIoU ↑mAcc ↑TPF (s) ↓
+Replica
+Crop-based
+OpenCLIP [50]
+0.2080
+0.2627 0.2070
+0.3073
+0.4631
+0.3679
+0.6223
+MobileCLIP2-S4 [51]
+0.2400
+0.2850 0.2300
+0.3459
+0.5457
+0.4228
+0.2362
+SigLIP2 [41]
+0.2489
+0.3294 0.2121
+0.3345
+0.5474
+0.4225
+0.2915
+Full-image
+shared
+SEEM [13], [26]
+0.2375
+0.3108 0.1894
+0.3137
+0.5617
+0.3609
+0.1960
+CLIP-dense [14]
+0.2486
+0.2709 0.1567
+0.3333
+0.5336
+0.4069
+0.0744
+SMART
+0.3047
+0.3617 0.2783
+0.4077
+0.6426
+0.5064
+0.0515
+ScanNet
+Crop-based
+OpenCLIP [50]
+0.1597
+0.2192 0.2036
+0.2732
+0.3817
+0.3501
+0.5807
+MobileCLIP2-S4 [51]
+0.1723
+0.2194 0.2281
+0.3241
+0.4212
+0.3781
+0.2343
+SigLIP2 [41]
+0.2615
+0.3061 0.2921
+0.4192
+0.5472
+0.4967
+0.2826
+Full-image
+shared
+SEEM [13], [26]
+0.1361
+0.1958 0.1233
+0.2259
+0.3597
+0.2841
+0.2946
+CLIP-dense [14]
+0.1546
+0.1627 0.1742
+0.2875
+0.2658
+0.3571
+0.0913
+SMART
+0.2906
+0.3139 0.3333
+0.4784
+0.5798
+0.5727
+0.0578
+TABLE III
+OBJECT-MEMORY CONSOLIDATION ABLATION.
+Dataset
+Method
+PQ ↑
+SQ ↑
+RQ ↑
+Replica
+w/o Both
+0.1574 0.7312 0.2130
+w/o Fragment Merging
+0.2173 0.7506 0.2884
+w/o Lifecycle Management 0.3490 0.8019 0.4343
+SMART
+0.3617 0.7989 0.4533
+ScanNet
+w/o Both
+0.0786 0.7240 0.1084
+w/o Fragment Merging
+0.2216 0.7464 0.2945
+w/o Lifecycle Management 0.1778 0.7946 0.2232
+SMART
+0.3139 0.8055 0.3894
+(RQ), and panoptic quality (PQ) as
+SQ =
+1
+TP
+X
+(p,g)∈M
+IoU(p, g),
+RQ =
+TP
+TP + 1
+2FP + 1
+2FN ,
+PQ = SQ RQ.
+(23)
+We set scores with zero denominators to zero and average each
+metric independently across scenes. We compute mean average
+precision (mAP) using confidence-ranked, same-class one-to-
+one matching and interpolated precision–recall AP over valid
+ground-truth classes and IoU thresholds from 0.50 to 0.95 in
+steps of 0.05. We compute the mean processing time per frame
+for each scene, average these times equally across scenes, and
+report the reciprocal as complete-pipeline throughput (FPS).
+Processing time includes frontend processing, 3D projection,
+memory updates, and online postprocessing.
+B. Object Memory Benchmark
+SMART achieves the highest scores across all semantic
+and instance-level metrics on Replica and ScanNet (Fig. 6(ii)
+and Table I). Relative to the strongest baseline for each
+metric, SMART improves mIoU∗, PQ, and mAP by 19.5%,
+39.2%, and 44.7% on Replica and by 100.6%, 131.1%, and
+131.0% on ScanNet, respectively. On both datasets, the gains
+Fig. 7.
+Effect of context debiasing on association robustness. Shading
+and arrows mark the longest contiguous threshold intervals retaining at least
+95% of each configuration’s peak performance. Vertical dashed lines mark
+τa = 0.50.
+in RQ substantially exceed those in SQ, indicating larger
+improvements in instance recovery than in geometric overlap
+among matched instances.
+The relative gains are larger on ScanNet, whose real RGB-
+D sequences contain noisier and less complete depth, heavier
+occlusion, and stronger cross-view appearance variation than
+Replica’s synthetic sequences. In the ScanNet example in
+Fig. 6(i), SMART recovers more complete object geome-
+try, produces fewer fragmented instances, and more closely
+matches the ground-truth semantics.
+The complete pipeline runs at 8.64 FPS on Replica and
+12.04 FPS on ScanNet, reaching 4.2× and 4.3× the throughput
+of DualMap, the fastest baseline, respectively. These results
+demonstrate that improved memory fidelity can be achieved
+alongside substantially higher processing efficiency, support-
+ing continuous online memory maintenance.
+C. Object Memory Component Analysis
+Instance Encoding. We next evaluate whether instance-level
+semantics can be extracted more efficiently without sacrific-
+
+
+13
+Fig. 8.
+Functional region memory benchmark. (i) Region partitions in MP3D scene zsNo4HB9uLZ. Dashed boxes highlight the open-plan area. (ii)
+Geometry-only and geometry-plus-semantics metrics normalized to the best method per metric.
+TABLE IV
+REGION-MEMORY QUALITY AND FOOTPRINT COVERAGE.
+Method
+Geometry
+Geometry + Semantics
+Footprint Coverage
+Geo-PQr ↑Geo-SQr ↑Geo-RQr ↑PQr ↑SQr ↑RQr ↑F1 ↑Prec. ↑Recall ↑
+Hydra [16]
+0.341
+0.765
+0.447
+0.152
+0.771
+0.197
+0.817
+0.742
+0.911
+HOV-SG [2]
+0.365
+0.739
+0.494
+0.217
+0.763
+0.287
+0.767
+0.726
+0.819
+Clio [17]
+0.300
+0.657
+0.448
+0.119
+0.683
+0.177
+0.762
+0.704
+0.836
+SMART
+0.573
+0.773
+0.739
+0.514
+0.772
+0.662
+0.858
+0.881
+0.836
+ing discrimination, keeping the downstream memory pipeline
+unchanged. The compared frontends include crop-based Open-
+CLIP [50], MobileCLIP2-S4 [51], and SigLIP2 [41], and
+shared-image SEEM [13], [26] and CLIP-dense [14]. CLIP-
+dense uses the official FindAnything dense vision encoder with
+YOLOE-11L-PF masks in place of the original mask propos-
+als. All frontends use GPU-accelerated inference, with batched
+crop encoding for crop-based methods. Table II reports mean
+frontend time per frame (TPF), including mask proposal gen-
+eration and feature computation. The timing excludes model
+loading, visualization, 3D projection, and memory updates.
+After warm-up, latency is measured on the same 400 frames
+(200 per dataset), while memory quality is evaluated over the
+complete fixed sequences.
+The latency profiles in Fig. 6(iii) show that SMART
+achieves the lowest mean frontend latency (54.7 ms), with
+a fitted increase of only 1.12 ms per additional object over
+frames containing 1–21 detections. Relative to the fastest
+baseline, CLIP-dense (82.9 ms mean latency and 2.89 ms per
+additional object), SMART reduces mean latency by 34.0%
+with flatter per-object scaling.
+To summarize the quality–efficiency comparison, we nor-
+malize each semantic metric (mIoU∗, mIoU, F-mIoU, and
+mAcc) and instance metric (PQ and mAP) by SMART’s
+corresponding value and average the ratios equally across
+metrics and datasets. Frontend efficiency is 100¯tSMART/¯tm,
+where ¯tm is the mean latency of method m over the paired
+timing frames. SigLIP2 achieves the highest baseline compos-
+ite semantic and instance quality scores (86.4 and 88.1), but
+only 19.0% of SMART’s frontend speed. CLIP-dense achieves
+66.0% of SMART’s speed, with quality scores of 68.5 and
+58.8. With the SigLIP2 backbone held fixed, our shared full-
+image encoding and attentive readout improve the reported
+quality metrics by up to 31.2% across both datasets while
+reducing frontend latency by approximately 80% (Table II).
+These results demonstrate that selective readout of shared im-
+age features improves both processing efficiency and instance-
+level discrimination.
+Context Debiasing. We sweep the appearance-association
+threshold τa from 0.05 to 0.95 in increments of 0.05, with and
+without context debiasing, while holding all other components
+fixed. We measure threshold robustness by the longest contigu-
+ous interval over which each configuration retains at least 95%
+of its peak performance. As shown in Fig. 7, context debiasing
+substantially widens these intervals. The PQ intervals expand
+by 3.25× and 2.33× on Replica and ScanNet, respectively,
+while the corresponding mIoU∗intervals expand by 3.00×
+and 11.00×. At the shared operating threshold τa = 0.50,
+debiasing improves PQ by 8.8% and 6.1%, and mIoU∗by
+14.8% and 19.6%, respectively. With context debiasing, all
+four dataset–metric combinations retain at least 95% of their
+respective peak performance at this threshold, demonstrat-
+ing improved association quality and reduced sensitivity to
+appearance-threshold selection.
+
+
+14
+Fig. 9.
+Closed-loop exploration environments. Top-down views of five of the seven evaluation scenes, including two from MP3D (A and B) and three
+from HM3D (C–E). The remaining two MP3D scenes are shown in Fig. 10.
+Fig. 10.
+Memory-quality evolution during closed-loop exploration. Representative trajectories and mean mIoU∗in two MP3D scenes. Five runs per
+method and scene are aligned by relative exploration progress and plotted against mean elapsed time. Shaded bands indicate pointwise 95% Student’s t
+confidence intervals.
+Fragment Merging and Lifecycle Management. We sep-
+arately disable fragment merging, lifecycle management, and
+both components, keeping the frontend, association procedure,
+observations, and evaluator unchanged (Table III). Removing
+fragment merging reduces RQ by 36.4% on Replica and 24.4%
+on ScanNet, whereas removing lifecycle management reduces
+RQ by 4.2% and 42.7%, respectively. Removing both causes
+larger RQ reductions of 53.0% and 72.2%. In contrast, SQ
+varies considerably less, indicating that the principal benefit is
+recovering and maintaining the correct set of object instances
+rather than merely improving the geometry of matched ob-
+jects. These complementary effects explain why both fragment
+consolidation and evidence-based lifecycle management are
+needed, particularly under the noisy and incomplete observa-
+tions of ScanNet.
+D. Region Memory Evaluation Setup
+We evaluate region memory on six conventional and
+open-plan MP3D scenes (17DRP5sb8fy, 8WUmhLawc2A,
+JeFG25nYj2p,
+RPmz2sHmrrY,
+q9vSo1VnCiC,
+and
+TABLE V
+REGION-MEMORY ABLATION.
+Variant
+Geo.
+Geo. + Sem.
+PQ
+SQ
+RQ
+PQ
+SQ
+RQ
+Semantic Fusion
+w/o View Filtering 0.556 0.784 0.708 0.501 0.782 0.638
+Uniform Fusion
+0.545 0.756 0.722 0.501 0.758 0.661
+Region Partitioning
+Top-1
+0.454 0.737 0.616 0.416 0.745 0.559
+AIB [17]
+0.398 0.791 0.502 0.357 0.776 0.455
+SMART
+0.573 0.773 0.739 0.514 0.772 0.662
+zsNo4HB9uLZ)
+against
+Hydra
+[16],
+HOV-SG
+[2],
+and
+Clio
+[17].
+All
+methods
+use
+identical
+ordered
+RGB-D
+observations. SMART constructs its geometric map and
+free-space topology from depth alone. Region partitioning
+uses τH = 0.60, τw = 0.40 m, τs = 0.65, and α = 1.0.
+We evaluate region footprints on a common ground plane
+
+
+15
+TABLE VI
+MEMORY-DRIVEN EXPLORATION BENCHMARK.
+Method
+mIoU∗↑
+PQ ↑
+SQ ↑
+RQ ↑
+mAP ↑
+Time (s) ↓
+Path (m) ↓
+Timeouts (runs) ↓
+FUEL [18]
+0.2055
+0.1389
+0.7355
+0.1891
+0.1019
+298.8
+95.5
+0/35
+STAR-Searcher [33]
+0.2225
+0.1594
+0.7329
+0.2176
+0.1226
+322.7
+102.8
+0/35
+SeGuE [21]
+0.2098
+0.1497
+0.7448
+0.2000
+0.1104
+853.2
+294.4
+33/35
+SSMI [20]
+0.2223
+0.1600
+0.7548
+0.2117
+0.1332
+582.1
+187.0
+12/35
+SMART
+0.2526
+0.1744
+0.7405
+0.2358
+0.1582
+303.4
+84.3
+0/35
+Ours
+Cluster
+Sampling
+Ours
+Cluster
+Sampling
+10
+−2
+10
+−1
+10
+0
+10
+1
+10
+2
+10
+3
+Per-call latency (ms)
+Viewpoint
+Selection
+Observation
+Organization
+Ours
+Cluster
+Sampling
+0
+20
+40
+60
+80
+100
+Number of viewpoints
+Selected
+Viewpoints
+Fig. 11.
+Computational efficiency of joint viewpoint selection. Per-
+call viewpoint-selection and observation-organization latencies, together with
+selected-viewpoint counts, for SMART and Clustered Views (labeled Cluster
+Sampling) across 20 runs in two MP3D scenes. White dots and dark bars
+indicate medians and interquartile ranges.
+using a vocabulary of 21 functional categories, encoded ver-
+batim with the SigLIP2 text encoder and L2-normalized.
+Region-instance quality uses the PQ, SQ, and RQ formula-
+tions in Eq. (23), with one-to-one matching at 2D footprint IoU
+above 0.5. The geometry-only metrics (Geo-PQr, Geo-SQr,
+and Geo-RQr) match by footprint IoU. The corresponding
+semantic metrics (PQr, SQr, and RQr) also require matching
+functional labels. We adapt Hydra’s bidirectional maximum-
+overlap evaluation [16]. Footprint precision averages each
+predicted region’s maximum overlap fraction with any ground-
+truth region, weighted by predicted footprint area. Recall
+exchanges the two sets, and footprint F1 is their harmonic
+mean.
+E. Region Memory Benchmark
+SMART achieves the highest region PQ under both
+geometry-only
+and
+geometry-plus-semantics
+evaluation
+(Fig. 8(ii) and Table IV). Compared with HOV-SG, which has
+the highest baseline PQ in both settings, SMART improves
+Geo-PQr and PQr by 57.0% and 136.9%, respectively. The
+corresponding gains in Geo-RQr and RQr are 49.6% and
+130.7%, while SMART achieves marginal improvements in
+SQ over the best baseline in each setting. The substantial
+gains in both recognition metrics indicate that SMART
+more accurately recovers distinct regions and identifies their
+functional semantics.
+In open-plan spaces, functional boundaries do not neces-
+sarily coincide with walls or doorways. Figure 8(i) shows
+how baselines merge adjacent functional areas, while SMART
+distinguishes the kitchen, living room, and hallway in closer
+agreement with the ground truth.
+Conventional footprint-based precision, recall, and F1
+scores have limited ability to evaluate region-instance quality.
+As these metrics neither enforce one-to-one region correspon-
+dence nor account for functional semantics, they can assign
+high scores to overmerged partitions that fail to distinguish
+individual functional regions. For instance, Hydra achieves the
+highest recall (0.911) and a relatively high F1 score (0.817),
+despite substantially lower Geo-RQr (0.447) and RQr (0.197).
+SMART achieves the highest precision (0.881) and F1 score
+(0.858), while maintaining a recall of 0.836. This discrepancy
+demonstrates that footprint coverage alone is insufficient for
+evaluating region-memory quality, motivating the use of PQ-
+based metrics as primary measures of geometric and semantic
+region-instance recovery.
+F. Region Memory Component Analysis
+We assess view filtering, reliability-weighted fusion, and
+distribution-aware partitioning while keeping the observa-
+tions, topology, region vocabulary, and evaluator unchanged
+(Table V). Removing view filtering or replacing reliability-
+weighted fusion with uniform fusion each reduces PQr by
+2.5%. Without view filtering, RQr and Geo-RQr decrease
+by 3.6% and 4.2%, respectively. Uniform fusion reduces
+SQr by 1.8% with little change in region recognition. Re-
+placing distribution-aware partitioning with Top-1 labels or
+topology-constrained Agglomerative Information Bottleneck
+(AIB) clustering [17] reduces PQr by 19.1% and 30.5%,
+respectively. AIB retains relatively strong geometric overlap
+but substantially degrades region recognition. These results
+demonstrate the importance of reliable multi-view seman-
+tics and distribution-aware partitioning for recovering distinct
+functional regions rather than merely refining their boundaries.
+VII. MEMORY-DRIVEN EXPLORATION EXPERIMENTS
+Having validated memory maintenance under fixed ob-
+servations, we next evaluate whether SMART can actively
+resolve its own deficits and improve memory completeness
+with efficient sensing and motion.
+A. Experimental Setup
+We evaluate seven previously unknown indoor scenes,
+four from MP3D [49] and three from Habitat-Matterport 3D
+(HM3D) [53] (Figs. 9 and 10). The benchmark and ablations
+use five runs per scene (35 per configuration), paired by
+scene-specific initial robot state. All methods share sensing
+and motion settings, map resolution, the downstream scene-
+memory updater, the navigation interface, and the evaluator.
+Each baseline retains its own observation-selection policy.
+
+
+16
+Fig. 12.
+Large-scale autonomous scene-memory construction in a previously unknown workplace. (i) Temporal memory snapshots. (ii) Evolution of
+confirmed and uncertain object counts. (iii) Per-call computational latencies.
+RGB-D sensing uses a 640×480 resolution, a 79◦horizontal
+FoV, and a 5.0 m range, alongside simulated 360◦LiDAR
+with the same range. Translational velocity, acceleration, and
+yaw rate are limited to 0.40 m/s, 0.80 m/s2, and 0.60 rad/s,
+respectively. SMART samples candidate viewpoints within
+3.0 m with eight yaw directions. The existence and identity
+uncertainty thresholds are τexist = 0.82 and τid = 0.28,
+respectively. We estimate identity-uncertainty trends using up
+to 12 recent samples, with a minimum of four samples and a
+trend threshold of τtrend = 0.0025. Inter-region sequencing
+and intra-region viewpoint refinement use ρ
+=
+0.2 and
+γ = 0.75, respectively. Episodes end when no executable
+sensing goal remains or the 900 s time limit is reached.
+The geometry-driven baselines are FUEL [18], which ex-
+plores frontiers with global tour optimization, and STAR-
+Searcher [33], which targets unseen surfaces with global-to-
+local routing. The semantic-aware baselines are SeGuE [21],
+which ranks 200 reachable locations by semantic uncertainty,
+and SSMI [20], which scores camera-frontier candidates by
+semantic mutual information over a 32 × 24 ray grid with
+a 3.5 m evaluation range. We reproduce the baselines from
+public code where available and from their papers otherwise,
+using common ground-robot sensing and execution interfaces.
+We assess endpoint memory quality using the semantic and
+instance metrics in Sec. VI-A. For panoptic evaluation, pre-
+dicted and ground-truth point clouds are voxel-downsampled
+at 0.1 m before KNN assignment and instance matching. Ex-
+ploration efficiency is measured by elapsed time and traveled
+distance. The scene-level mean uses the five repeated runs,
+and timeout counts are reported over all 35 runs.
+TABLE VII
+SENSING-DEMAND ABLATION.
+Variant
+mIoU∗
+PQ
+SQ
+RQ
+mAP
+Time
+(s)
+Path
+(m)
+Frontier Only 0.1965 0.1238 0.7260 0.1707 0.1027 194.7 64.9
+w/o Surfaces
+0.2098 0.1357 0.7274 0.1873 0.1088 237.2 79.0
+w/o Objects
+0.2318 0.1549 0.7361 0.2105 0.1382 282.8 78.5
+SMART
+0.2526 0.1744 0.7405 0.2358 0.1582 303.4 84.3
+B. Exploration Benchmark
+SMART achieves the highest mean final PQ, mIoU∗, and
+mAP across the seven scenes, alongside the shortest travel
+distance and exploration time comparable to the fastest base-
+line (Table VI). Relative to FUEL, SMART improves PQ,
+mIoU∗, and mAP by 25.6%, 22.9%, and 55.3%, respectively,
+while reducing travel distance by 11.7%. Relative to STAR-
+Searcher, the corresponding quality gains are 9.4%, 13.5%,
+and 29.0%, with exploration time and distance reduced by
+6.0% and 18.0%. As shown in Fig. 10, SMART reaches
+the best baseline’s final mean mIoU∗earlier in both scenes,
+whereas SeGuE and SSMI explore longer but achieve lower
+final memory quality.
+SeGuE and SSMI exhaust the 900 s time limit in 33 and
+12 of the 35 trials, respectively, whereas SMART completes
+every trial within the time budget. Relative to SSMI, SMART
+improves PQ, mIoU∗, and mAP by 9.0%, 13.6%, and 18.8%,
+while reducing exploration time by 47.9% and travel distance
+by 54.9%. Averaged across scenes, SMART requires 303.4 s
+
+
+17
+Fig. 13.
+Scene-memory reuse for language-conditioned navigation. Retrieved objects and executed navigation trajectories in the workplace. Target label
+colors indicate functional-region membership.
+TABLE VIII
+JOINT VIEWPOINT SELECTION ABLATION.
+Variant
+mIoU∗
+PQ
+SQ
+RQ
+mAP Time
+(s)
+Path
+(m)
+Clustered Views 0.2434 0.1647 0.7424 0.2217 0.1474 330.0 95.2
+SMART
+0.2526 0.1744 0.7405 0.2358 0.1582 303.4 84.3
+and 84.3 m.
+Cell-wise semantic uncertainty may persist under noisy
+observations and does not explicitly identify which object
+memories require further evidence. Local viewpoint selection
+may also overlook opportunities to address multiple sensing
+demands from a single viewpoint. SMART instead derives de-
+mands from geometric frontiers, visually unobserved surfaces,
+and uncertain object memories, jointly selects viewpoints, and
+organizes observations using its evolving region structure. The
+following ablations evaluate these mechanisms.
+C. Exploration Component Analysis
+Sensing Demand Sources. We ablate three sensing-demand
+sources to assess whether memory introspection improves
+scene understanding beyond geometric coverage (Table VII).
+These sources are geometric frontiers (Yf), unobserved sur-
+faces (Yu), and uncertain objects (Yo). Compared with Fron-
+tier Only, which terminates earlier with lower memory quality,
+the full method improves PQ, mIoU∗, and mAP by 40.9%,
+28.5%, and 54.0%, respectively, at an additional cost of 108.7 s
+in exploration time and 19.4 m in travel distance.
+Adding unobserved-surface demands to the w/o Surfaces
+variant improves PQ, mIoU∗, and mAP by 28.5%, 20.4%, and
+TABLE IX
+OBSERVATION ORGANIZATION ABLATION.
+Variant
+mIoU∗
+PQ
+SQ
+RQ
+mAP Time
+(s)
+Path
+(m)
+Nearest
+0.2300 0.1587 0.7357 0.2156 0.1392 338.2 103.6
+Viewpoint-TSP 0.2457 0.1665 0.7397 0.2253 0.1464 318.5 107.9
+w/o Local-Ref 0.2437 0.1603 0.7394 0.2170 0.1417 314.5 104.9
+SMART
+0.2526 0.1744 0.7405 0.2358 0.1582 303.4 84.3
+45.4%, respectively, at an additional cost of 66.2 s and 5.3 m.
+Adding uncertain-object demands to the w/o Objects variant
+improves the same metrics by 12.6%, 9.0%, and 14.5%, with
+increases of 20.6 s and 5.8 m. These results demonstrate that
+targeted observations of unobserved surfaces and uncertain
+objects provide complementary evidence for memory com-
+pleteness and reliability beyond geometric coverage alone.
+Joint Viewpoint Selection. To isolate the effect of shared de-
+mand coverage, we replace joint set-cover viewpoint selection
+with spatially clustered viewpoint sampling (Clustered Views)
+while retaining the downstream observation organization. As
+shown in Table VIII, joint selection reduces mean exploration
+time and travel distance by 8.1% and 11.4%, respectively,
+while improving PQ by 5.9%. Joint coverage therefore reduces
+travel while improving final memory quality.
+Figure 11 further compares computational costs across two
+MP3D scenes. The per-scene median number of selected
+viewpoints ranges from 9 to 14 for SMART, compared with 37
+to 42 for Clustered Views. Median viewpoint-selection latency
+ranges from 15.1 to 19.9 ms for SMART and from 115.8
+to 119.4 ms for Clustered Views. Joint coverage therefore
+
+
+18
+Fig. 14.
+Continuous scene-memory adaptation in a dynamic environment. Online memory revisions following object removal (first-aid kit) and relocation
+(nut jar). Green outlines indicate the separately relocated Squirtle toy.
+produces more compact viewpoint sets and reduces viewpoint-
+selection overhead, complementing its improvements in explo-
+ration efficiency.
+Region-Guided Observation Planning. We evaluate the
+region hierarchy against two flat ordering policies operat-
+ing on the selected viewpoints: a global traveling-salesman
+tour (Viewpoint-TSP) and a greedy nearest-viewpoint strategy
+(Nearest). We additionally retain inter-region sequencing while
+disabling intra-region viewpoint refinement (w/o Local-Ref).
+Relative to the flat ordering policies, the full two-level
+organization reduces mean exploration time by 4.7–10.3% and
+travel distance by 18.6–21.9% (Table IX). Inter-region se-
+quencing alone already reduces time and travel compared with
+Viewpoint-TSP, while intra-region refinement further reduces
+time by 3.5% and distance by 19.6% relative to w/o Local-
+Ref. These results show that inter-region sequencing improves
+observation organization, while local viewpoint refinement
+further reduces travel under coverage constraints.
+VIII. REAL-WORLD EXPERIMENTS
+We evaluate autonomous memory construction and reuse
+in a workplace, functional region organization in an open-
+plan home, and continuous memory adaptation in a changing
+environment. All experiments used an AgileX SCOUT MINI
+with a Livox Mid-360 LiDAR and an Orbbec Gemini 336L
+RGB-D camera. Computation ran onboard an Intel Core
+Ultra 9 275HX CPU and an NVIDIA GeForce RTX 5090
+Laptop GPU. Fast-FoundationStereo [54] supplied depth for
+memory updates, and FAST-LIO2 [55] provided localization.
+Translational speed, acceleration, and yaw rate were limited
+to 0.30 m/s, 0.50 m/s2, and 0.50 rad/s, respectively.
+Each mission spans initial exploration and subsequent
+language-conditioned navigation until the final query, with
+the same memory continuously updated without resets. Object
+retrieval filters non-structural candidates using relevance and
+cosine similarity thresholds of 0.80 and 0.05, respectively,
+and ranks the remaining candidates by query similarity. Rel-
+evance uses a two-way softmax over the query and highest
+canonical-category logits with the SigLIP2 scale and bias. For
+region-constrained queries, Qwen3-VL-4B-Instruct-FP8 [56]
+separates object and region constraints to restrict retrieval
+to relevant functional regions. We manually scored queries
+against the scene at completion. Success required reaching
+the correct object’s executable observation viewpoint after re-
+trieval or returning Not Found when the environment contained
+no matching object.
+A. Large-Scale Autonomous Memory Construction and Reuse
+We first evaluated SMART in a previously unknown 18.0×
+26.5 m workplace with repeated object categories across lab-
+oratories, offices, and a shared pantry connected by corridors.
+Guided by its evolving memory, the robot traveled 114.3 m
+in 448 s and confirmed 380 objects across nine functional
+regions (Fig. 12(i)). As uncertain entries appeared, targeted
+re-observations supplied evidence to confirm valid entries
+or discard unsupported hypotheses. The number of objects
+flagged as uncertain fell to zero by the end of autonomous
+acquisition (Fig. 12(ii)).
+Online memory maintenance ran thousands of times with
+a median latency below 65 ms (Fig. 12(iii)). Across 54
+active-sensing decision cycles, median viewpoint-selection and
+observation-organization latencies were 72.2 ms and 52.3 ms,
+respectively. Each cycle took less than 0.45 s. These latencies
+
+
+19
+supported continuous memory maintenance and on-demand
+sensing as the memory grew.
+SMART reused the memory for language-conditioned nav-
+igation (Fig. 13). Queries for similar objects across distant
+regions relied on fine-grained object semantics and regional
+context. The robot completed all 21 tasks while updating the
+memory during the 20.8-min mission.
+B. Functional Region Organization in Open-Plan Spaces
+We further evaluated SMART in a 7.0 × 5.6 m furnished
+home, where the kitchen, living area, and bedroom share con-
+tinuous free space without explicit physical boundaries. During
+approximately 100 s of initial self-refinement, including an
+in-place rotation, the robot traveled 11.5 m and constructed a
+memory of 80 objects and four functional regions (Fig. 1A,B).
+SMART distinguished the three connected functional zones
+and the enclosed bathroom, assigning objects to their corre-
+sponding regions.
+The robot reused and updated the memory across 16 nav-
+igation requests, including category-only (microwave oven),
+attribute-specified (turtle-shaped toy), and region-specified
+(tissue box in the bedroom) targets. Region membership distin-
+guished the bedroom tissue box from similar instances in the
+kitchen and bathroom (Fig. 1C, queries XIII–XV). The robot
+completed all 16 requests in the 6.0-min mission. The tissue-
+box queries illustrate how functional region memory resolves
+spatial ambiguity.
+C. One-Hour Dynamic Memory Adaptation
+To evaluate continuous memory adaptation under repeated
+environmental changes, we conducted a one-hour experi-
+ment. The robot executed 184 language-conditioned navigation
+queries over 18 distinct targets in randomized order. The tar-
+gets included visually similar backpacks distinguished by color
+and toys with overlapping appearance and semantics. During
+the mission, nine objects underwent 22 unannounced changes,
+including 20 relocations, one removal, and one reintroduction.
+Figure 14 shows two cases of online memory revision.
+During an active query, the first-aid kit was removed while the
+robot was navigating to its remembered location. Observations
+of the cleared location provided negative existence evidence,
+so the robot removed the obsolete entry and returned Not
+Found before the kit was reintroduced.
+The robot observed the relocated nut jar at its new location
+during another task. As the former location had not yet been
+re-observed, the memory temporarily retained entries for both
+locations. When a later query led the robot there, new evidence
+invalidated the stale entry, and the updated memory redirected
+the robot to the jar’s new location within the same query.
+Of the 184 queries, 175 succeeded (95.1%). Failures in-
+cluded missed or incorrect retrievals, incorrect destinations,
+and one case in which human traffic prevented the robot from
+reaching the target. These results demonstrate that SMART
+can continuously maintain and reuse the same scene memory
+under repeated environmental changes without resets.
+IX. CONCLUSION
+This work presents SMART, a self-refining scene memory
+that continuously constructs, maintains, and refines spatial-
+semantic knowledge through closed-loop interaction with the
+environment. Through efficient instance encoding and reliable
+object–region memory consolidation, SMART maintains an
+evolving representation whose internal uncertainties and spa-
+tial structure directly guide subsequent sensing. Simulation
+experiments demonstrate improvements in memory quality,
+processing efficiency, and exploration efficiency. Physical de-
+ployments validate continuous memory construction and adap-
+tation across large-scale, open-plan, and dynamically changing
+environments. These results highlight a shift in the role of
+scene memory from a passive record of observations to an
+active core that steers robot perception and behavior, providing
+a foundation for sustained robot autonomy.
+The current framework primarily maintains object–region
+relationships, and its reliability remains constrained by up-
+stream perception quality. Future work will explore richer re-
+lational representations and more robust perceptual models to
+support complex spatial reasoning and compositional language
+queries. Beyond navigation, self-refining scene memory could
+also support manipulation and human–robot collaboration,
+where robots must continuously update their understanding
+of changing environments and actively acquire evidence for
+subsequent decisions.
+REFERENCES
+[1] A. Rosinol, A. Gupta, M. Abate, J. Shi, and L. Carlone, “3d dynamic
+scene graphs: Actionable spatial perception with places, objects, and
+humans,” in Proc. Robot. Sci. Syst., 2020.
+[2] A. Werby, C. Huang, M. B¨uchner, A. Valada, and W. Burgard, “Hier-
+archical open-vocabulary 3d scene graphs for language-grounded robot
+navigation,” in Proc. Robot. Sci. Syst., 2024.
+[3] D. Honerkamp, M. B¨uchner, F. Despinoy, T. Welschehold, and A. Val-
+ada, “Language-grounded dynamic scene graphs for interactive object
+search with mobile manipulation,” IEEE Robot. Autom. Lett., vol. 9,
+no. 10, pp. 8298–8305, 2024.
+[4] H. Jiang, B. Huang, R. Wu, Z. Li, S. Garg, H. Nayyeri, S. Wang, and
+Y. Li, “RoboEXP: Action-conditioned scene graph via interactive explo-
+ration for robotic manipulation,” in Proceedings of The 8th Conference
+on Robot Learning, ser. Proceedings of Machine Learning Research, vol.
+270.
+PMLR, 2025, pp. 3027–3052.
+[5] K. Rana, J. Haviland, S. Garg, J. Abou-Chakra, I. Reid, and N. Suender-
+hauf, “Sayplan: Grounding large language models using 3d scene graphs
+for scalable robot task planning,” in Proceedings of the 7th Conference
+on Robot Learning, 2023, pp. 23–72.
+[6] Q. Gu, A. Kuwajerwala, S. Morin, K. M. Jatavallabhula, B. Sen,
+A. Agarwal, C. Rivera, W. Paul et al., “ConceptGraphs: Open-
+vocabulary 3d scene graphs for perception and planning,” in Proc. IEEE
+Int. Conf. Robot. Autom., 2024, pp. 5021–5028.
+[7] S. Koch, N. Vaskevicius, M. Colosi, P. Hermosilla, and T. Ropinski,
+“Open3DSG: Open-vocabulary 3d scene graphs from point clouds with
+queryable objects and open-set relationships,” in Proc. IEEE/CVF Conf.
+Comput. Vis. Pattern Recognit., 2024, pp. 14 183–14 193.
+[8] J. Jiang, Y. Zhu, Z. Wu, and J. Song, “DualMap: Online open-vocabulary
+semantic mapping for natural language navigation in dynamic changing
+scenes,” IEEE Robot. Autom. Lett., vol. 10, no. 12, pp. 12 612–12 619,
+2025.
+[9] C. Huang, O. Mees, A. Zeng, and W. Burgard, “Visual language maps
+for robot navigation,” in Proc. IEEE Int. Conf. Robot. Autom., 2023, pp.
+10 608–10 615.
+[10] Y. Xu, Z. Luo, Q. Wang, V. Kamat, and C. Menassa, “Point2Graph:
+An end-to-end point cloud-based 3d open-vocabulary scene graph for
+robot navigation,” in Proc. IEEE Int. Conf. Robot. Autom., 2025, pp.
+2853–2860.
+
+
+20
+[11] A. Takmaz, E. Fedele, R. W. Sumner, M. Pollefeys, F. Tombari, and
+F. Engelmann, “OpenMask3D: Open-vocabulary 3d instance segmenta-
+tion,” in Adv. Neural Inf. Process. Syst., vol. 36, 2023.
+[12] K. M. Jatavallabhula, A. Kuwajerwala, Q. Gu, M. Omama, T. Chen,
+A. Maalouf, S. Li, G. Iyer et al., “Conceptfusion: Open-set multimodal
+3d mapping,” in Robotics: Science and Systems (RSS), 2023.
+[13] K. Yamazaki, T. Hanyu, K. Vo, T. Pham, M. Tran, G. Doretto,
+A. Nguyen, and N. Le, “Open-fusion: Real-time open-vocabulary 3d
+mapping and queryable scene representation,” in Proc. IEEE Int. Conf.
+Robot. Autom., 2024, pp. 9411–9417.
+[14] S. Barbas Laina, S. Boche, S. Papatheodorou, S. Schaefer, J. Jung,
+H. Oleynikova, and S. Leutenegger, “FindAnything: Open-vocabulary
+and object-centric mapping for robot exploration in any environment,”
+in Proc. IEEE Int. Conf. Robot. Autom., 2026, pp. 3768–3775.
+[15] S. H. Allu, I. Kadosh, T. Summers, and Y. Xiang, “Build once, monitor
+continuously: Persistent semantic mapping via autonomous exploration
+and open-vocabulary object updates,” arXiv preprint arXiv:2409.15493,
+2024.
+[16] N. Hughes, Y. Chang, and L. Carlone, “Hydra: A real-time spatial
+perception system for 3d scene graph construction and optimization,”
+in Proc. Robot. Sci. Syst., 2022.
+[17] D. Maggio, Y. Chang, N. Hughes, M. Trang, D. Griffith, C. Dougherty,
+E. Cristofalo, L. Schmid, and L. Carlone, “Clio: Real-time task-driven
+open-set 3d scene graphs,” IEEE Robot. Autom. Lett., vol. 9, no. 10, pp.
+8921–8928, 2024.
+[18] B. Zhou, Y. Zhang, X. Chen, and S. Shen, “FUEL: Fast uav exploration
+using incremental frontier structure and hierarchical planning,” IEEE
+Robot. Autom. Lett., vol. 6, no. 2, pp. 779–786, 2021.
+[19] C. Cao, H. Zhu, H. Choset, and J. Zhang, “Tare: A hierarchical
+framework for efficiently exploring complex 3d environments,” in Proc.
+Robot. Sci. Syst., 2021.
+[20] A. Asgharivaskasi and N. Atanasov, “Semantic octree mapping and
+shannon mutual information computation for robot exploration,” IEEE
+Trans. Robot., vol. 39, no. 3, pp. 1910–1928, 2023.
+[21] C. Simons, A. Samanta, A. K. Roy-Chowdhury, and K. Karydis,
+“SeGuE: Semantic guided exploration for mobile robots,” in Proc. IEEE
+Int. Conf. Autom. Sci. Eng., 2025.
+[22] J. Mao, S. Ayoubi, V. D. Sharma, I. Hadˇzi´c, and M. Andrews,
+“SCOUT: Semantic scene COverage via uncertainty-guided traversal,”
+2026. [Online]. Available: https://arxiv.org/abs/2606.06721
+[23] I. Armeni, Z.-Y. He, J. Gwak, A. R. Zamir, M. Fischer, J. Malik, and
+S. Savarese, “3D scene graph: A structure for unified semantics, 3D
+space, and camera,” in Proc. IEEE/CVF Int. Conf. Comput. Vis., 2019,
+pp. 5664–5673.
+[24] A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal,
+G. Sastry, A. Askell, P. Mishkin, J. Clark, G. Krueger, and I. Sutskever,
+“Learning transferable visual models from natural language supervi-
+sion,” in Proceedings of the 38th International Conference on Machine
+Learning.
+PMLR, 2021, pp. 8748–8763.
+[25] B. Li, K. Q. Weinberger, S. Belongie, V. Koltun, and R. Ranftl,
+“Language-driven semantic segmentation,” in International Conference
+on Learning Representations (ICLR), 2022.
+[26] X. Zou, J. Yang, H. Zhang, F. Li, L. Li, J. Wang, L. Wang, J. Gao, and
+Y. J. Lee, “Segment everything everywhere all at once,” in Adv. Neural
+Inf. Process. Syst., vol. 36, 2023.
+[27] Y. Deng, B. Yao, Y. Tang, T. Zhou, Y. Yang, and Y. Yue, “OpenVox:
+Real-time instance-level open-vocabulary probabilistic voxel representa-
+tion,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., 2025, pp. 1305–
+1311.
+[28] N. Patel, P. Krishnamurthy, and F. Khorrami, “RAZER: Robust acceler-
+ated zero-shot 3-d open-vocabulary panoptic reconstruction with spatio-
+temporal aggregation,” IEEE Trans. Robot., vol. 42, pp. 1130–1144,
+2026.
+[29] Z. Deng, F. Tombari, M. Pollefeys, J. Wald, and D. Barath, “OVI-MAP:
+Open-vocabulary instance-semantic mapping,” in Proc. IEEE/CVF Conf.
+Comput. Vis. Pattern Recognit., 2026, pp. 12 606–12 616.
+[30] R. Bormann, F. Jordan, W. Li, J. Hampp, and M. H¨agele, “Room
+segmentation: Survey, implementation, and analysis,” in Proc. IEEE Int.
+Conf. Robot. Autom., 2016.
+[31] H. Chen, Y. Lin, Z. Li, B. Ye, Y. Zhang, and X. Lyu, “Irs: Instance-
+level 3d scene graphs via room prior guided lidar-camera fusion,” arXiv
+preprint arXiv:2506.06804, 2025.
+[32] B. Yamauchi, “A frontier-based approach for autonomous exploration,”
+in Proc. IEEE Int. Symp. Comput. Intell. Robot. Autom., 1997, pp. 146–
+151.
+[33] Y. Luo, Z. Zhuang, N. Pan, C. Feng, S. Shen, F. Gao, H. Cheng, and
+B. Zhou, “Star-searcher: A complete and efficient aerial system for
+autonomous target search in complex unknown environments,” IEEE
+Robot. Autom. Lett., vol. 9, no. 5, pp. 4329–4336, 2024.
+[34] N. Yokoyama, S. Ha, D. Batra, J. Wang, and B. Bucher, “VLFM: Vision-
+language frontier maps for zero-shot semantic navigation,” in Proc. IEEE
+Int. Conf. Robot. Autom., 2024, pp. 42–48.
+[35] M. Zhang, Y. Du, C. Wu, J. Zhou, Z. Qi, J. Ma, and B. Zhou, “Apexnav:
+An adaptive exploration strategy for zero-shot object navigation with
+target-centric semantic fusion,” IEEE Robot. Autom. Lett., vol. 10,
+no. 11, pp. 11 530–11 537, 2025.
+[36] H. Tang and P. Chaudhari, “Active semantic perception,” arXiv preprint
+arXiv:2510.05430, 2025.
+[37] A. Bircher, M. Kamel, K. Alexis, H. Oleynikova, and R. Siegwart,
+“Receding horizon “next-best-view” planner for 3d exploration,” in Proc.
+IEEE Int. Conf. Robot. Autom., 2016, pp. 1462–1468.
+[38] R. P. de Figueiredo, J. l. F. Sejersen, J. G. Hansen, M. Brand˜ao, and
+E. Kayacan, “Real-time volumetric-semantic exploration and mapping:
+An uncertainty-aware approach,” in Proc. IEEE/RSJ Int. Conf. Intell.
+Robots Syst., 2021.
+[39] Y. Zhang, X. Chen, C. Feng, B. Zhou, and S. Shen, “FALCON: Fast
+autonomous aerial exploration using coverage path guidance,” IEEE
+Trans. Robot., vol. 41, pp. 1365–1385, 2025.
+[40] A. Wang, L. Liu, H. Chen, Z. Lin, J. Han, and G. Ding, “YOLOE:
+Real-time seeing anything,” in Proc. IEEE/CVF Int. Conf. Comput. Vis.,
+2025.
+[41] M. Tschannen, A. Gritsenko, X. Wang, M. F. Naeem, I. Alabdulmohsin,
+N. Parthasarathy, T. Evans, L. Beyer et al., “Siglip 2: Multilingual vision-
+language encoders with improved semantic understanding, localization,
+and dense features,” arXiv preprint arXiv:2502.14786, 2025.
+[42] A. Elfes, “Using occupancy grids for mobile robot perception and
+navigation,” Computer, vol. 22, no. 6, pp. 46–57, Jun. 1989.
+[43] Google OR-Tools Team, “CP-SAT Solver,” https://developers.google.
+com/optimization/cp/cp solver, 2026, google OR-Tools documentation,
+accessed July 2026.
+[44] K. Helsgaun, “An effective implementation of the lin–kernighan travel-
+ing salesman heuristic,” Eur. J. Oper. Res., vol. 126, no. 1, pp. 106–130,
+2000.
+[45] K. Helsgaun, “Solving the equality generalized traveling salesman
+problem using the lin–kernighan–helsgaun algorithm,” Math. Program.
+Comput., vol. 7, no. 3, pp. 269–287, 2015.
+[46] C. Wu, R. Wang, Y. Zeng, J. Wang, M. Zhang, G. Zheng, Q. Niu,
+J. Zheng, J. Ma, and B. Zhou, “Synergizing efficiency and reliability
+for continuous mobile manipulation,” arXiv preprint arXiv:2604.05430,
+2026.
+[47] J. Straub, T. Whelan, L. Ma, Y. Chen, E. Wijmans, S. Green, J. J. Engel,
+R. Mur-Artal, C. Ren, S. Verma et al., “The replica dataset: A digital
+replica of indoor spaces,” arXiv preprint arXiv:1906.05797, 2019.
+[48] A. Dai, A. X. Chang, M. Savva, M. Halber, T. Funkhouser, and
+M. Nießner, “Scannet: Richly-annotated 3d reconstructions of indoor
+scenes,” in Proc. IEEE Conf. Comput. Vis. Pattern Recognit., 2017, pp.
+5828–5839.
+[49] A. Chang, A. Dai, T. Funkhouser, M. Halber, M. Nießner, M. Savva,
+S. Song, A. Zeng, and Y. Zhang, “Matterport3d: Learning from rgb-d
+data in indoor environments,” in 2017 International Conference on 3D
+Vision (3DV), 2017.
+[50] M. Cherti, R. Beaumont, R. Wightman, M. Wortsman, G. Ilharco,
+C. Gordon, C. Schuhmann, L. Schmidt, and J. Jitsev, “Reproducible scal-
+ing laws for contrastive language-image learning,” in Proc. IEEE/CVF
+Conf. Comput. Vis. Pattern Recognit., 2023, pp. 2818–2829.
+[51] F. Faghri, P. K. A. Vasu, C. Koc, V. Shankar, A. T. Toshev, O. Tuzel,
+and H. Pouransari, “MobileCLIP2: Improving multi-modal reinforced
+training,” Trans. Mach. Learn. Res., 2025, featured Certification.
+[Online]. Available: https://openreview.net/forum?id=WeF9zolng8
+[52] A. Kirillov, K. He, R. Girshick, C. Rother, and P. Doll´ar, “Panoptic
+segmentation,” in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit.,
+2019, pp. 9404–9413.
+[53] S. K. Ramakrishnan, A. Gokaslan, E. Wijmans, O. Maksymets,
+A. Clegg, J. M. Turner, E. Undersander, W. Galuba et al., “Habitat-
+matterport 3d dataset (HM3d): 1000 large-scale 3d environments for
+embodied AI,” in Proc. NeurIPS Datasets Benchmarks Track, 2021.
+[54] B. Wen, S. Dewan, and S. Birchfield, “Fast-foundationstereo: Real-
+time zero-shot stereo matching,” in Proc. IEEE/CVF Conf. Comput. Vis.
+Pattern Recognit., 2026, pp. 7513–7524.
+[55] W. Xu, Y. Cai, D. He, J. Lin, and F. Zhang, “Fast-lio2: Fast direct lidar-
+inertial odometry,” IEEE Trans. Robot., vol. 38, no. 4, pp. 2053–2073,
+2022.
+[56] S. Bai, Y. Cai, R. Chen, K. Chen, X. Chen, Z. Cheng, L. Deng, W. Ding
+et al., “Qwen3-vl technical report,” arXiv preprint arXiv:2511.21631,
+2025.

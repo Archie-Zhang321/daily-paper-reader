@@ -1,0 +1,4111 @@
+Robo3DSG: Benchmarking Spatial Understanding
+in Vision-Language-Action Models
+Huy Hoang Nguyen1,∗
+Truong Thanh Nguyen2,∗
+Doanh Le Thien3
+Pham Tri Quang3
+Daniel Sonntag4
+Minh Nhat Vu3
+Duy Minh Ho Nguyen5
+Vien Anh Ngo6
+Ngan Le7
+1AIT Austrian Institute of Technology, Austria
+2University of Information Technology, Vietnam National University, Vietnam
+3VinUniversity, Vietnam
+4German Research Center for AI (DFKI), Germany
+5University of Stuttgart, Germany
+6VinRobotics, Vietnam
+7University of Arkansas, Fayetteville, USA
+∗Equal contribution
+Project page: https://robo3dsg.github.io/
+task
+counter
+board zone
+bowl zone
+box zone
+4.4 cm
+GR1
+R hand
+L hand
+Franka arm
+GR1 humanoid
+Robo3DSG
+Robot 3D Scene Graph for spatial understanding
+38k
+demonstrations
+6.8M
+scene-graph frames
+400
+relation cells
+four dimensions of spatial change
+Visual (VSR)
+background · clutter
+Semantic (SSU)
+synonym · flip
+Distance (OCD)
+near gap · far gap
+Configuration (SCR)
+anchor move · extra object
+(a)
+background
+new backdrop
+same target
+(b)
+flip
+reverse relation
+→new target
+(c)
+far gap
+gap to anchor
+far test bin
+(d)
+anchor move
+move anchor
+→new target
+(e)
+clutter
+add distractors
+same target
+(f)
+flip
+reverse relation
+→new target
+(g)
+near gap
+gap to anchor
+near test bin
+(h)
+anchor move
+move anchor
+→new target
+Franka
+GR1
+Figure 1. Robo3DSG at a glance. Hierarchical scene graphs link task structure and spatial regions to object geometry on Franka (left)
+and GR1 (right). Centre: dataset scale and evaluation dimensions. Bottom: example changes; near/far test distances extend beyond
+their respective training ranges. Green/red rings mark current/previous targets; arrows indicate object–anchor distances or anchor moves.
+Overlays and the wider GR1 view are for illustration only.
+Abstract
+A vision-language-action model (VLA) that succeeds 99%
+of the time on LIBERO-Spatial can still fail to tell the cor-
+rect object when visually identical objects are rearranged.
+Current benchmarks cannot expose this, because they score
+whether a task finished, and cannot distinguish between er-
+rors in selecting the intended object based on its spatial re-
+lation and errors in achieving the requested relation. We
+introduce Robo3DSG (Robot 3D Scene Graph), a dataset
+and benchmark that measures spatial understanding at the
+level of the relation. The dataset contains 38k demonstra-
+tions over 400 relation cells, of which 132 are held out,
+and spans a single arm and a bimanual humanoid. Four
+evaluation levels compose changes along four dimensions:
+visual, semantic, object–anchor distance, and spatial con-
+figuration. Every layout, demonstration step, and evaluated
+rollout carries a hierarchical 3D scene graph whose layers
+run from the task to the objects and the end effector, and
+whose edges store the measured value of every relation. We
+define spatial understanding as relational binding, metric
+acuity, and relational production, and measure each with
+its robustness under composition. Our experiments suggest
+that current VLAs remain limited in grounding spatial in-
+structions in metric geometry and updating object selection
+when relations change.
+1. Introduction
+“Pick up the bowl 5 cm right of the cookie box and place
+it 3 cm left of the plate.” Among identical bowls, a robot
+1
+arXiv:2612.09378v1  [cs.RO]  6 Dec 2026
+
+
+must identify an object through one spatial relation and pro-
+duce another through action. Reliable spatial understanding
+therefore requires binding words to anchors, resolving ge-
+ometric relationships, and maintaining these abilities when
+the scene changes.
+Vision-language-action models (VLAs) inherit represen-
+tations from vision-language models with known weak-
+nesses in relational and metric reasoning [2, 17, 24, 40,
+47].
+While recent methods add explicit spatial supervi-
+sion [29, 33], binary task-success benchmarks cannot ver-
+ify whether a policy actually used the instructed relation
+- indeed, LIBERO policies often ignore corrupted instruc-
+tions [8, 46]. Existing manipulation suites broaden visual or
+layout diversity [6, 19, 23, 37], whereas spatial grounding
+datasets lack closed-loop action [13, 43, 45]. Bridging this
+gap requires decoupling relational selection from relational
+placement and measuring the exact geometry behind both.
+We introduce Robo3DSG, a dataset and benchmark
+built around hierarchical 3D scene graphs (3DSG) that
+unify task definition, supervision targets, and rollout scor-
+ing (Fig. 1).
+Using a shared selection–placement tem-
+plate across a Franka arm and a Fourier GR1 humanoid,
+Robo3DSG spans 38,098 demonstrations and 400 relation
+cells (132 held out). Every layout, trajectory step, and eval-
+uated rollout carries a layered 3DSG linking task structure
+to persistent objects, end effectors, and numerical relation
+edges (Fig. 2), evaluated across four compositional pertur-
+bation levels (Sec. 4.2).
+Our contributions are threefold:
+• A two-embodiment spatial understanding dataset and
+benchmark, coupling relational selection and placement
+with held-out cells and four levels of target-preserving
+and target-changing perturbations.
+• Hierarchical 3DSG for every layout, demonstration
+step, and evaluated rollout, connecting task structure,
+persistent objects, and measured spatial relations for tra-
+jectory scoring, analysis, and future supervision.
+• An operational definition of spatial understanding
+and six experimental questions: benchmark validity,
+distance tolerance, target updates, composition, relation-
+specific failures, and cross-embodiment transfer, with
+eleven Franka policies in the evaluation suite and repre-
+sentatives of each family on GR1.
+2. Related Work
+Spatial
+understanding
+in
+vision-language
+models.
+CLEVR and Visual Spatial Reasoning test compositional
+and categorical reasoning [15, 24]. SpatialVLM supplies
+metric supervision [2], RoboSpatial adds robot-relevant
+relations and frames [33], and VSI-Bench exposes weak-
+nesses in video-based distance reasoning [40]. RoboPoint
+and RoboRefer bring spatial grounding closer to manipula-
+tion through point or region prediction [43, 45]. To connect
+Table 1. Resources for measuring spatial understanding in ac-
+tion. ✓: documented; ×: not reported; –: not applicable. Annota-
+tion: relations grounded in 3D poses (3D), categorical (Cat.) and
+numerical (Num.) relation labels. Evaluation: identical candidates
+(Iden.), visual (Vis.) and language (Lang.) variation, distances be-
+yond training (Dist.), and the instructed relation measured at the
+start and end of a rollout (Met.).
+annotation
+evaluation
+Resource
+3D Cat. Num. Iden. Vis. Lang. Dist. Met.
+RoboSpatial [33]
+✓
+✓
+×
+–
+–
+–
+–
+–
+LIBERO-Spatial [23]
+×
+×
+×
+✓
+×
+×
+×
+×
+LIBERO-PRO [46]
+×
+×
+×
+✓
+✓
+✓
+×
+×
+LIBERO-Plus [8]
+×
+×
+×
+✓
+✓
+✓
+×
+×
+LIBERO-X [37]
+×
+×
+×
+✓
+✓
+✓
+×
+×
+LIBERO-10-R [39]
+×
+×
+×
+×
+✓
+×
+×
+×
+LIBERO-Industry [34]
+×
+×
+×
+×
+✓
+✓
+×
+×
+LIBERO-Recover [25]
+×
+×
+×
+×
+×
+×
+×
+×
+LIBERO-Dynamic [31]
+×
+×
+×
+×
+×
+×
+×
+×
+LIBERO-Safety [5]
+×
+×
+×
+×
+✓
+✓
+×
+×
+RoboSPA [6]
+×
+×
+×
+✓
+✓
+✓
+×
+×
+Spa-Bench [35]
+×
+×
+×
+×
+×
+✓
+×
+×
+EmbodimentSemantic [13]
+✓
+✓
+×
+✓
+✓
+✓
+×
+×
+Robo3DSG (ours)
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+✓
+spatial grounding with action, Robo3DSG annotates lay-
+outs and trajectory steps with measured relations, providing
+supervision and separate evaluation of relational selection
+and placement.
+Manipulation
+and
+cross-embodiment
+benchmarks.
+LIBERO-Spatial tests relational object selection [23], and
+VIMA studies systematic generalization [14].
+LIBERO
+extensions broaden visual, linguistic, layout, and compo-
+sitional variation [8, 19, 37, 39, 46], or address industrial
+workflows, dynamics, recovery, and safety [5, 25, 31, 34].
+Closely related, RoboSPA covers geometric attributes,
+distances, referential relations, and cross-view reasoning
+with step-level evaluation [6]; Spa-Bench tests referential
+descriptions and relational placement on a real robot [35].
+RoboCasa supplies kitchen scenes, including the GR1
+setting used by GR00T [26, 27], while SimplerEnv and
+RoboArena evaluate across robots or scenes [1, 22].
+Table 1 highlights our distinction:
+Robo3DSG makes
+independently specified selection and placement relations
+the units of supervision and evaluation, using measured
+object–anchor gaps across varied layouts and held-out
+relation pairs.
+3D scene graphs (3DSG). 3DSSG grounds semantic
+graphs in reconstructed scenes [36]; Kimera and Hydra or-
+ganize geometry hierarchically [12, 32], and SayPlan uses
+such hierarchies for planning [30]. EmbodimentSemantic,
+the closest dataset, derives frame-level categorical graphs
+from LIBERO-Spatial demonstrations [13].
+Robo3DSG
+adds numerical spatial edges, persistent identities, anchor-
+zone shortcut traps, and a selection–placement decomposi-
+tion across varied and held-out layouts. Its temporal graphs
+2
+
+
+track how manipulation changes the relations used to define
+and score the task.
+Structured spatial representations in policies. RT-2 and
+OpenVLA transfer vision-language representations to con-
+trol [17, 47]. SpatialVLA encodes 3D positions [29], Spa-
+tial Forcing aligns visual features with a 3D foundation
+model [18], and MolmoAct predicts depth tokens and a
+trace before acting [7]. GraphCoT-VLA and SAGE con-
+dition on or plan through scene graphs [11, 21]; embodied
+chain-of-thought predicts boxes and gripper positions [44].
+Robo3DSG provides complementary training and evalua-
+tion data, aligning exact metric targets with trajectory steps
+and testing relation-specific selection and placement.
+3. Spatial Understanding as Binding, Acuity,
+and Production
+3.1. The task template
+Each task places visually identical candidates (e.g., bowls
+or cans) alongside named anchors in a fixed scene frame
+(Fig. 1). A relation cell (rref, rgoal) pairs a selection rela-
+tion rref relative to anchor aref (“the bowl right of the cookie
+box”) with a placement goal rgoal relative to anchor agoal
+(“left of the plate”; Fig. 3).
+Every initial layout satisfies two validity rules and logs
+two shortcut flags (Supplementary Sec. A.2):
+• Valid layout: Exactly one target candidate c∗satisfies rref
+with aref, while the goal rgoal with agoal is initially false but
+kinematically feasible.
+• Shortcut flags: We record whether another candidate sat-
+isfies rref with an unnamed anchor (cross-anchor trap)
+and whether c∗is the only candidate satisfying rref across
+all anchors (anchor-blind).
+Overall, this setup isolates relational binding (matching
+words to objects and anchors), metric acuity (preserving se-
+lection as target–anchor gaps leave the training range), and
+relational production (achieving rgoal at placement).
+3.2. Four dimensions of change
+Nine settings cover eight primary sub-factors across four
+dimensions (Fig. 1), with lighting and background sampled
+jointly. Visual Spatial Robustness (VSR) changes illumi-
+nation, backgrounds or adds unnamed clutter, preserving
+the target. Semantic Spatial Understanding (SSU) substi-
+tutes synonyms or flips the relation to select a different ref-
+erent. Object-Centric Distance (OCD) expands near and
+far target–anchor gaps beyond their respective training bins,
+excluding contact relation on. Spatial Configuration Ro-
+bustness (SCR) adds identical candidates or moves the ref-
+erence anchor to change the target. Together these distin-
+guish appearance robustness, instruction use, distance tol-
+erance, and relational updating.
+Levels set perturbation
+strength and composition (Table 2, Sec. 4.2).
+All items
+Table 2. Robo3DSG perturbation settings, shared by Franka and
+GR1. Seen reuses the training settings on training layouts. Gaps
+are in cm, lighting values scale the nominal intensity, and S/U de-
+note seen/unseen pools. Full settings: Supplementary Table S4.
+Testing
+Setting
+Training(seen) Easy
+Medium
+Hard
+VSR
+Background
+S
+S, new mix
+half U
+U
+Lighting
+0.8–1.25
+0.7–0.8 or
+1.25–1.4
+0.35–0.55 or
+1.5–1.7
+0.27–0.35 or
+1.7–1.95
+Clutter
+1–2, S
+3, S
+4–5, half U
+5–6, U
+SSU
+Synonym
+S
+S, new
+sentence
+U
+U, longest
+form
+Flip
+reference edit
+reference edit
++ goal edit or
+U wording
+U wording;
+goal optional
+OCD
+Near gap
+0.5–4
+5–6.5
+8–12
+12–16
+Far gap
+4–8
+8–10
+12–16
+16–20
+SCR
+Extra bowls/cans 0–1
++1
++2
++2
+Anchor move
+one anchor
+new target
+new target
+≥14 cm; new
+target
+are checked for uniqueness, reachability, and feasible place-
+ment.
+3.3. The hierarchical 3DSG
+Every layout, demonstration step, and evaluated rollout car-
+ries a directed 3DSG (Fig. 2). Object nodes store identity,
+pose, size, and bounding-box centres in cm. Relation edges
+store directional offsets, footprint gaps (the horizontal sepa-
+ration between bounding boxes), and centre distances. Con-
+tact relations such as on are scored by contact and support.
+Policies receive only images, the instruction, and the robot
+state.
+From layout hierarchy to trajectory graphs. A rollout of
+horizon T is a sequence of directed graphs G0:T = {Gt =
+(Vt, Et)}T
+t=0 sampled at 20 Hz, where xt denotes the simu-
+lator state at step t. Nodes span six layers, Vsite, Varea, Vzone,
+Vplace, Vobj, and Veef, grouped into the three tiers of Fig. 2(a):
+T1 holds the site and task, T2 the anchor zones, and T3
+the places, objects, and end effectors, with areas linking
+T1 to T2. Persistent IDs link the same node across steps.
+Each object node v ∈Vobj stores its state (pt, Rt, bt):
+position, orientation, and bounding box.
+Directed edges
+e = (u, v) ∈Et carry typed attributes (Fig. 2b):
+• Spatial edges (u, v ∈Vobj) store the active predicates
+{r : r(u, v; xt) = 1} and the metric vector mt(u, v) =
+(∆pt, dctr
+t , gfp
+t ): 3D offset, centre distance, and footprint
+gap. Reference edges are the spatial edges from each can-
+didate to the named anchor.
+• Interaction edges record the grasp state holding(h, c) ∈
+{0, 1} of end effector h ∈Veef and candidate c, and the
+placement state goal(c∗, agoal) ∈{0, 1} of the target c∗
+and goal anchor agoal.
+The scores of Sec. 4.2 are read from these edges: Si from
+the first holding edge and Ci from the final goal edge. Each
+edge also yields serialized supervision targets (Fig. 2c).
+3
+
+
+Objects (8) + gripper (160 poses): point clouds, boxes, poses, contacts
+holding bowl id 1
+ramekin
+bowl id 1
+plate
+bowl id 2
+cookie box
+bowl id 3
+goal region
+cookie box
+reference anchor
+ramekin
+distractor
+plate
+goal anchor
+tabletop
+cabinet top
+stove top
+scene + task
+select(right of, cookie box) → place(left of, plate)
+Places (15)
+3
+metric
+geometry
+Zones (3)
+2
+anchor
+zones
+Areas (3)
+Site (1)
+1
+global frame
++ task
+right of · 4.6 cm
+step 0 · approach
+holding
+step 59 · grasp
+holding
+step 82 · transport
+left of · 4.8 cm
+step 105 · release
+left of · 4.7 cm
+step 159 · final
+metric edge values
+right_of
+bowl id 1
+cookie box id 4
+axis gap
+4.6 cm
+3D offset (+2.9, +13.7, +1.5) cm
+3D centre dist.
+14.1 cm
+footprint gap
+4.5 cm
+holds
+step 0 → lift
+text targets
+<scene_graph>
+T1: select(right_of,
+      cookie_box)
+    -> place(left_of,
+      plate)
+T2: cookie_box[bowl_1:
+      right_of, next_to]
+    -> target = bowl_1
+</scene_graph>
+<metric>  (x, y, z) world
+bowl_1 = [8.2,11.9,92.5]cm
+cookie_box=[5.3,-1.8,90.9]cm
+offset(bowl_1,cookie_box)
+  =(+2.9,+13.7,+1.5)cm
+gap(bowl_1,cookie_box)=4.5cm
+</metric>
+verified · explorable
+✓one parent per node
+✓unique referent = target
+✓goal edge = scored outcome
+✓holding = simulator flags
+holding
+gripper
+cookie box
+ramekin
+plate
+tabletop
+cabinet stove
+1
+2
+3
+4
+5
+6
+7
+8
+scene + task
+site
+area
+zone
+place
+obj.
+ego
+persistent IDs · viewer: play · orbit · inspect
+(a) the layered graph at step 82 (transport)
+(b) one graph per control step: edges appear and disappear as the bowl moves
+(c) what the graph gives
+reference edge
+holding edge
+goal edge
+goal region
+gripper path
+Figure 2. Every trajectory is a hierarchical 3DSG. (a) Three tiers connect task structure to objects and the gripper trajectory. (b)
+Reference, holding, and goal edges track manipulation with measured spatial values. (c) Each edge supplies scoring measurements and
+serialized supervision targets. Shown: select the bowl right of the cookie box and place it left of the plate.
+Fields, serialization, and the interactive viewer are detailed
+in the supplement (Secs. B.1–B.3).
+4. The Robo3DSG Benchmark
+4.1. Data curation
+Robo3DSG comprises two subsets, Robo3DSG-Franka
+and Robo3DSG-GR1, built with one recipe (Fig. 3). Both
+use the task template of Sec. 3.1, hold out about 30% of the
+relation cells, and generate demonstrations for the baseline
+and all eight sub-factors at the training settings of Table 2.
+Both keep only demonstrations that pass the evaluation suc-
+cess rule, and both have the same mix: about one fifth base-
+line (21.3% on Franka, 20.0% on GR1) and the rest spread
+evenly over the sub-factors (Fig. 3, right, and Supplemen-
+tary Table S3). The subsets differ in the robot and scene,
+the relation vocabulary, the demonstration generator, and
+the amount of data (Supplementary Table S1).
+Robo3DSG-Franka. A Franka Panda arm selects among
+three identical bowls on the LIBERO tabletop. Eight refer-
+ence and five goal relations define 40 relation cells, 28 for
+training and 12 held out, with ten layouts per training cell.
+A MimicGen-style replay generates the baseline demonstra-
+tions and a SkillGen-style planner [9] the perturbed ones,
+26,098 in total. Supplementary Sec. A.2 details the con-
+struction.
+Robo3DSG-GR1. A Fourier GR1 humanoid selects among
+three identical cans on a RoboCasa kitchen counter [26].
+Six reference and five goal relations define 30 relation cells,
+20 for training and 10 held out. To vary the anchor objects,
+the same cells are repeated in twelve tasks built from the
+RoboCasa GR1 pick-and-place tasks (360 cells, 120 held
+out). A scripted planner generates 12,000 demonstrations,
+1,000 per task. Supplementary Sec. A.5 details the tasks.
+4.2. Evaluation protocol
+Scene variants and difficulty levels. A base scene fixes
+objects, layout, and instruction, and each of its scene vari-
+ants applies one of the eight sub-factors (Sec. 3.2) as the
+primary change. Four difficulty levels set the strength of
+the change and how many changes are composed. Seen
+reuses training layouts and settings in training cells. The
+other levels use new layouts in training and held-out cells.
+Easy applies the primary change alone at three strengths,
+L1–L3, which take the easy, medium, and hard settings of
+Table 2. Medium adds one companion change at medium
+settings and hard adds two to four at hard settings, so com-
+paring L2 with medium and L3 with hard separates strength
+from composition. Seeded schedules balance the compan-
+ions and exclude incompatible pairs.
+Evaluation budget. Every scene is evaluated once, from
+one frozen start state.
+On Robo3DSG-Franka, each of
+4
+
+
+Relation cells
+train
+held out
+left of
+right of
+in front of
+behind
+nearest to
+between
+next to
+on
+left
+right
+front
+behind
+on
+left
+right
+front
+behind
+on
+Franka 28 / 12
+GR1 20 / 10
+same cells in
+each of 12 tasks
+rows: reference relation columns: goal relation
+Training demonstrations
+Base
+7,966
+VSR
+3,988
+3,967
+SSU
+3,983
+3,575
+OCD
+3,594
+3,564
+SCR
+3,882
+3,579
+38,098
+demos
+Franka 26,098
+GR1 12,000
+Visual 20.9%
+background
+clutter
+Semantic 19.8%
+synonym
+flip
+Distance 18.8%
+near gap
+far gap
+Configuration 19.6%
+extra
+anchor move
+Figure 3. Benchmark organization and training distribution.
+Left: training and held-out relation cells on Franka and on GR1,
+whose split is the same in each of its twelve tasks. Right: sector
+areas are demonstration counts over both embodiments. The in-
+ner ring groups baseline and the four dimensions, the middle ring
+splits each dimension into its two sub-factors, and the outer ring
+splits each sub-factor into Franka (solid) and GR1 (hollow).
+the six conditions (seen, L1–L3, medium, hard) holds 125
+scenes for each of the eight variants: 6 conditions × 8 vari-
+ants × 125 scenes = 6,000 rollouts per checkpoint. On
+Robo3DSG-GR1, each task evaluates five training and five
+held-out cells with one base scene each, so seen has 60 base
+scenes (training cells only) and every other level has 120.
+Unlike Franka, each GR1 base scene is also evaluated with-
+out a change. Seen, L1, medium, and hard therefore have
+9 variants per base scene (540 or 1,080 rollouts), while L2
+and L3 reuse the medium and hard scenes with the compan-
+ions removed and have 8 (960 rollouts each), 5,700 rollouts
+per checkpoint in total. The scripted planner solves every
+GR1 evaluation episode.
+Metrics. Each rollout is scored from its scene graph. Selec-
+tion Si = 1 if the first lifted object is the target. Placement
+Ci = 1 if the target ends in the goal relation (on GR1, also
+upright, released, and at rest). Disturbance Di = 1 if an-
+other candidate or an anchor ends more than 3 cm from its
+start or tilted by over 30◦(on GR1, moved over 2 cm, clut-
+ter included). The relational success rate (RSR) over N
+rollouts is
+RSR = 1
+N
+X
+i
+SiCi(1 −Di),
+(1)
+so a rollout with Di = 1 scores zero even if the target is
+placed correctly. Di verifies the anchors, which Ci alone
+does not: pushing the plate next to the bowl could satisfy
+the goal relation. On GR1, which does not record the first
+lift, a wrong pick fails through Di because the lifted can
+is moved. Unlike LIBERO success, RSR thus fails wrong
+first lifts and disturbed scenes. It is the score in Tables 4
+and 5 and Finding 4. The selection rate
+1
+N
+P
+i Si (Find-
+ings 2, 3, 5) and the placement rate among correct selec-
+tions P
+i SiCi/ P
+i Si (Finding 5) show where rollouts fail.
+Table 3. Franka trained results by dimension (RSR, %). Seen
+and easy (mean of L1–L3) per changed dimension. Bold: column
+best. Underlined: each policy’s lowest easy score. Per level: Sup-
+plementary Table S10.
+VSR
+SSU
+OCD
+SCR
+Fam. Policy
+seen easy seen easy seen easy seen easy
+Gen.
+π0.5 [28]
+86.0 66.0 86.4 57.3 82.8 72.7 80.4 76.8
+GR00T N1.7 [27]
+87.2 57.1 88.0 49.3 90.8 66.7 85.2 66.8
+OpenVLA-OFT [16] 77.2 19.9 58.0 14.5 59.2 14.9 58.8 16.0
+Geo.
+GAM [10]
+30.4
+6.3
+21.2
+2.7
+21.2
+3.7
+16.8
+4.3
+Spatial Forcing [18]
+72.4 22.7 49.6 14.5 54.0 20.2 46.8 18.0
+WM
+LaWAM [3]
+89.6 61.2 89.2 57.6 88.8 69.1 81.6 76.4
+Fast-WAM [42]
+61.6 13.1 42.4
+9.7
+49.6 12.9 46.8 10.3
+Rea.
+MolmoAct2 [7]
+83.2 62.9 81.2 55.5 76.8 61.6 76.8 71.5
+InstructVLA [41]
+79.2 45.2 82.0 39.7 73.2 53.3 72.8 53.7
+RL
+πRL [4]
+92.8 72.4 94.4 62.5 90.0 74.8 89.2 81.7
+SimpleVLA-RL [20] 78.0 17.9 57.2 11.3 58.8 15.5 56.4 15.5
+Intervals are 95% scene-clustered bootstrap intervals.
+5. Experiments
+We
+evaluate
+eleven
+policies
+from
+five
+families
+on
+Robo3DSG-Franka (Tables 3 and 4), each zero-shot from
+its released LIBERO checkpoint and after fine-tuning on our
+demonstrations, and six policies covering the five families
+on Robo3DSG-GR1 (Table 5). All policies use the inter-
+face, scorer, and metrics of Sec. 4.2. Finding 1 assesses
+overall generalization on Franka. Findings 2–5 analyze spe-
+cific spatial behaviors on Franka with seven policies that
+cover all five families (Supplementary Sec. C). Finding 6
+tests whether these patterns hold on GR1.
+5.1. Finding 1: LIBERO-Spatial success does not
+guarantee spatial generalization
+Does near-perfect LIBERO-Spatial success imply reliable
+performance under spatial variation? Each condition pools
+all four dimensions. The trained Franka columns of Ta-
+ble 4 show that policies with similarly high LIBERO-
+Spatial scores differ substantially on easy scenes, even after
+fine-tuning on our demonstrations. All eleven policies also
+perform substantially worse on hard than on seen scenes.
+These comparisons reveal differences in generalization that
+near-ceiling LIBERO-Spatial scores leave unresolved. By
+dimension (Table 3), SSU gives the lowest easy score for
+all eleven policies. For the six policies above 75% on seen,
+the seen-to-easy loss is largest on SSU (26–42 points) and
+smallest on SCR (4–19).
+On seen, the four policies at
+50–65% reach 62–78% under VSR but only 42–59% else-
+where.
+GAM is the sharpest case (98.6% on LIBERO-
+Spatial, 22.4% on seen, at most 4.7% elsewhere), suggest-
+ing a fit to LIBERO-Spatial’s fixed geometry. The zero-shot
+average summarizes overall transfer rather than serving as
+5
+
+
+Table 4. Franka policy comparison (%). LIBERO-Spatial uses
+published success; our scores use RSR. 0-shot averages six condi-
+tions; trained uses our demonstrations. Gen./Geo./WM/Rea./RL:
+generalist/geometry/world model/reasoning/reinforcement learn-
+ing. Conditions: Sec. 4.2; each column has 1,000 rollouts (95%
+interval at most ±3.1 points).
+LIBERO
+Robo3DSG (Franka)
+0-shot
+trained
+easy
+Fam. Policy
+Spatial
+avg.
+seen
+L1
+L2
+L3
+med. hard
+Gen.
+π0.5 [28]
+98.8
+2.7
+83.9 75.1 67.6 61.9 56.7 21.2
+GR00T N1.7 [27]
+97.7
+0.9
+87.8 67.7 60.2 52.0 50.0 18.7
+OpenVLA-OFT [16]
+97.6
+2.9
+63.3 18.5 15.6 14.9 11.8
+7.0
+Geo.
+GAM [10]
+98.6
+0.1
+22.4
+4.7
+4.1
+4.0
+4.0
+2.7
+Spatial Forcing [18]
+99.4
+1.7
+55.7 20.2 18.6 17.8 17.0 10.0
+WM
+LaWAM [3]
+98.4
+2.2
+87.3 73.9 66.2 58.1 51.9 13.8
+Fast-WAM [42]
+98.2
+1.1
+50.1 13.1 11.4 10.0
+7.5
+3.8
+Rea.
+MolmoAct2 [7]
+97.8
+3.4
+79.5 68.3 63.4 56.9 48.9 20.2
+InstructVLA [41]
+97.3
+0.7
+76.8 54.4 47.1 42.5 36.9 12.1
+RL
+πRL [4]
+99.6
+3.1
+91.6 79.0 73.9 65.7 61.5 25.2
+SimpleVLA-RL [20]
+99.4
+0.3
+62.6 15.6 15.4 14.1 11.5
+7.5
+a level-matched baseline. Subsequent findings examine the
+contributions of relational selection and placement to the
+observed gap.
+Takeaway. On Franka, near-perfect LIBERO-Spatial suc-
+cess does not guarantee spatial generalization, and train-
+ing on Robo3DSG still leaves substantial failures under
+stronger, composed changes.
+5.2. Finding 2: relational selection degrades with
+target–anchor distance
+How far beyond the training gaps does relational selection
+hold? Training gaps reach 8 cm; the test levels extend them
+to 20 cm (OCD, Table 2). Using the scene graph’s measured
+target–anchor gaps, we fit a logistic regression of selection
+(Si = 1) against the gap, controlling for whether a distrac-
+tor is nearer, with scene-clustered uncertainty. Fig. 4 reports
+two quantities per policy: M75, the gap where fitted selec-
+tion falls to 75%, and the slope, the loss in selection per ad-
+ditional centimetre at that point (full estimates in Table S11,
+supplement). M75 is reported only when the slope interval
+lies below zero.
+Result.
+The policies fall into three groups.
+For π0.5,
+πRL, GR00T N1.7, and LaWAM, each additional centime-
+tre costs 2.5–2.8 points of selection, and selection falls to
+75% at 11.5–13.3 cm, only 3.5–5.3 cm beyond the largest
+training gap. InstructVLA loses selection at the same rate
+(2.9 points per cm) but reaches 75% at 7.2 cm, inside the
+training range: the slope is shared, and the policies differ in
+where the decline starts. Spatial Forcing shows almost no
+decline (−0.3 points per cm, interval including zero) and
+75% gap M75 (cm)
+Selection slope (pp/cm)
+0
+8
+16
+−4
+−2
+0
+π0.5
+GR00T N1.7
+OpenVLA-OFT
+n.r.
+Spatial Forcing
+n.r.
+LaWAM
+InstructVLA
+πRL
+Figure 4. Distance tolerance and selection slope on Franka.
+Bars: estimates; whiskers: 95% intervals. Teal: slope interval
+below zero; n.r.: no estimate reported.
+Anchor moved
+Relation flipped
+“left of the anchor”
+“left of” →“right of”
+old target
+new target
+anchor
+−20
+0
+20
+40
+−20
+0
+20
+40
+π0.5
+−2.0
++5.6
+GR00T N1.7
++9.0
+−3.3
+OpenVLA-OFT
++28.4∗
++15.5∗
+Spatial Forcing
++29.5∗
++13.1
+LaWAM
++12.5
++21.4
+InstructVLA
+−11.4
++5.8
+πRL
++13.9
++27.4∗
+Figure 5. Old-target excess over 50% chance among wrong
+first lifts on Franka (percentage points). Top: the two target
+changes. Stars: 95% scene-bootstrap interval above chance.
+OpenVLA-OFT only a shallow one (−1.4), but this is a
+floor, not tolerance: their selection is 32.5–59.7% for ev-
+ery relation (Fig. 7a), well below the other policies, so it
+never reaches 75% and has little room to fall with distance.
+Takeaway. Policies that select reliably do so only near the
+trained gaps: selection drops by about 2.5–3 points per cen-
+timetre and reaches 75% within about 5 cm of the training
+range. A flat distance curve signals a policy that selects
+poorly at every gap, so distance sensitivity must be read to-
+gether with the selection level.
+5.3. Finding 3:
+old-target persistence is policy-
+dependent
+Does selection follow the updated spatial instruction, or per-
+sist on the previously correct bowl? Two sub-factors change
+the target: an anchor move (SCR) relocates the reference
+anchor while the instruction stays fixed, and a relation flip
+(SSU) edits the relation word while the scene stays fixed.
+Fig. 5 (top) illustrates both. The new target satisfies the
+updated instruction and scene; the old target was correct
+before the change. Among wrong first lifts, we measure the
+share selecting the old target, Bold = Nold/(Nold+Nother).
+Random choice between the two wrong bowls gives 50%;
+correct selections and no-lift rollouts are excluded.
+Result.
+Fig. 5 plots Bold −50% in percentage points.
+Starred bars mark 95% intervals entirely above chance:
+OpenVLA-OFT under both changes, Spatial Forcing under
+6
+
+
+anchor moves, and πRL under relation flips. Thus, two of
+seven policies have 95% intervals entirely above the 50%
+chance level in each condition; the remaining intervals in-
+clude chance. This is a conditional error pattern, not the
+overall failure rate: five policies select the new target in
+over 70% of all rollouts under both changes (full outcomes
+in Table S12, supplement). The results identify persistence
+toward a previously correct object in some policies; they do
+not establish a shared internal mechanism or a placement
+coordinate frame.
+Takeaway. After the target changes, some policies’ wrong
+selections favor the old target over the other distractor. Sep-
+arating this conditional bias from overall selection success
+reveals which policies need more reliable updating of the
+relation–anchor binding.
+5.4. Finding 4: the cost of composition depends on
+the policy
+Do combined changes cause more failure than their indi-
+vidual losses would predict? Medium combines a primary
+change with one companion (k = 2); hard combines it
+with two to four companions (k = 3–5). Companions are
+drawn from all four dimensions, and the counts refer to sub-
+factors, not dimensions. Hard also increases perturbation
+strength, so lower success on hard alone does not demon-
+strate an extra composition penalty.
+For a recipe with k changes, let p0 be clean-scene suc-
+cess and pj success with change j alone. The additive base-
+line subtracts each individual loss from p0:
+padd = p0 −
+k
+X
+j=1
+(p0 −pj),
+∆= pobs −padd.
+(2)
+Here pobs is measured with all k changes applied together.
+For example, a medium recipe (k = 2) with p0 = 90%,
+p1 = 80%, and p2 = 75% predicts padd = 90 −10 −15 =
+65%, and observing 55% gives ∆= −10 points. Negative
+∆means the changes together cost more than the sum of
+their individual losses, and positive ∆means they cost less.
+Fig. 6 compares ∆for medium and hard on a shared scale.
+Result. Medium observations fall below the additive pre-
+diction for every reported policy, but only GR00T N1.7,
+LaWAM, and OpenVLA-OFT have displayed intervals ex-
+cluding zero.
+Hard shows a mixed pattern:
+π0.5 and
+OpenVLA-OFT have an additional loss, GR00T N1.7 and
+LaWAM perform above their additive predictions, and the
+remaining intervals include zero. Thus, the reported results
+do not support uniformly super-additive failure. The addi-
+tive model also approaches the success-rate floor for some
+policies, limiting its interpretation. These aggregate com-
+parisons do not identify relational binding as the source of
+the deviations.
+Medium: 2 changes
+Hard: 3–5 changes
+−20 −10
+0
+10
+20
+more loss
+less loss
+−20 −10
+0
+10
+20
+more loss
+less loss
+π0.5
+GR00T N1.7
+OpenVLA-OFT
+Spatial Forcing
+LaWAM
+InstructVLA
+πRL
+Figure 6. Composition effects on Franka. ∆: observed minus
+additive-predicted RSR (points) with 95% intervals. Left of zero:
+more loss than the sum of individual losses; right: less. Circles:
+medium; squares: hard. Filled markers ( ,
+): interval excludes
+zero; hollow ( , ): includes zero.
+(a) Selection (%)
+darker = lower
+left
+right
+front
+behind
+nearest
+next to
+between
+on
+π0.5
+85.2
+80.3
+88.5
+74.0
+49.0
+63.4
+73.5
+92.2
+GR00T N1.7
+77.9
+75.3
+72.3
+72.7
+49.7
+64.7
+66.8
+81.4
+OpenVLA-OFT
+59.7
+52.8
+51.0
+58.1
+36.9
+39.9
+44.6
+39.4
+Spatial Forcing
+57.5
+47.7
+49.0
+53.4
+32.5
+42.9
+40.6
+35.7
+LaWAM
+80.1
+73.8
+75.6
+63.8
+49.3
+60.5
+71.5
+84.8
+InstructVLA
+74.9
+59.5
+58.0
+66.1
+37.6
+48.9
+62.8
+64.9
+πRL
+85.9
+82.9
+90.0
+74.3
+51.5
+61.7
+78.9
+90.4
+(b) π0.5 anchor traps among wrong picks (%)
+chance
+observed
+nearest
+51.3
+68.9
+next to
+52.9
+63.2
+between
+32.9
+60.2
+Figure 7. Nearest is hardest to select across policies. (a) Correct
+first lifts, pooling Franka test levels; the outlined column is lowest
+for every reported policy. (b) For π0.5, anchor-trap shares exceed
+random-wrong-pick chance for all three proximity relations. Full
+placement scores, error categories, and counts: Table S14.
+Takeaway. Composed changes are difficult, but their loss is
+not uniformly greater than the sum of individual losses. The
+additional penalty depends on the policy and must be as-
+sessed against a baseline at the same perturbation strength.
+5.5. Finding 5: nearest-object selection is a shared
+weakness
+Which spatial relations are most difficult, and what do
+wrong selections reveal? Fig. 7(a) groups fine-tuned Franka
+rollouts from the five test conditions (L1–L3, medium, hard;
+all four dimensions pooled) by the relation used to select
+the bowl and reports the selection rate. Fig. 7(b) reports,
+for π0.5’s wrong first lifts on the proximity relations, the
+share of anchor traps, where the picked bowl satisfies the
+requested relation with a different anchor, against the share
+expected from random wrong picks. Conditional placement
+scores and the full error breakdown are in Table S14 (sup-
+plement).
+Result. Nearest has the lowest selection rate for all seven
+reported policies, and next to is harder than every direc-
+tional relation for each policy. Placement has a different
+profile: on is the weakest goal for four of the seven policies,
+7
+
+
+Table 5. GR1 policy comparison (RSR, %). 0-shot uses the
+GR1-compatible checkpoint before fine-tuning (–: no 29-D GR1
+action head before fine-tuning); conditions follow Table 4.
+0-shot
+trained on GR1
+easy
+Fam. Policy
+avg.
+seen
+L1
+L2
+L3
+med. hard
+Gen.
+π0.5
+0.0
+39.6 37.2 29.5 29.8
+27.2
+12.1
+GR00T N1.7
+0.1
+25.0 16.7 15.9 13.3
+13.8
+5.2
+Geo.
+GAM
+–
+21.5 10.8
+7.0
+6.6
+6.2
+3.8
+WM
+LaWAM
+0.0
+58.5 34.8 21.8 27.2
+19.5
+12.6
+Rea.
+MolmoAct2
+–
+26.0 24.4 21.4 19.5
+22.4
+14.2
+RL
+πRL
+–
+41.7 36.7 30.8 28.3
+27.5
+13.0
+but not for the other three. Thus, a relation’s difficulty de-
+pends on both the manipulation stage and the policy. These
+pooled comparisons describe the benchmark’s task distribu-
+tion; they do not isolate relation type from scene geometry
+or perturbation mix.
+In Fig. 7(b), anchor traps are the most frequent category
+for all three proximity relations. The share is highest for
+nearest (68.9%, chance 51.3%); the excess over chance is
+largest for between (60.2%, chance 32.9%). This is consis-
+tent with difficulty binding the relation to its named anchor,
+although the behavioral categories do not establish an inter-
+nal mechanism or its prevalence in other policies.
+Takeaway. Nearest-object selection is a shared weakness
+across the reported policies. For π0.5, wrong picks on the
+three proximity relations satisfy the relation with the wrong
+anchor more often than chance, by the widest margin for
+between, motivating evaluation of the full relation–anchor
+binding rather than the relation word alone.
+5.6. Finding 6: the loss transfers to GR1, the policy
+ranking does not
+Do the Franka patterns hold on a second embodiment? Ta-
+ble 5 reports six policies that cover all five families, fine-
+tuned on Robo3DSG-GR1 and evaluated under the same
+conditions and scorer.
+Result.
+The loss under change transfers: every policy
+scores highest on seen and lowest on hard, where it keeps
+at most 55% of its seen score. The policy ranking does not.
+πRL leads every trained column of Table 4, but no policy
+does so on GR1: LaWAM leads seen, π0.5 and πRL share
+the middle columns, and MolmoAct2 leads hard.
+Seen
+scores are also lower than on Franka (21.5–58.5%). Train-
+ing budgets, scene, viewpoint, and control differ, so these
+differences cannot be attributed to the embodiment alone.
+Supplementary Secs. A.6 and D.2 give the training details
+and will report joint training on both subsets.
+Takeaway. The loss under change appears on both embod-
+iments, but the best policy differs, so spatial robustness
+should be reported per embodiment.
+5.7. Discussion and future work
+Spatial policies need measured geometry. Recent spa-
+tial policies already rely on 3D information, but they take it
+from pretrained models rather than from measured scenes.
+Spatial Forcing aligns the VLA’s visual features with those
+of the VGGT 3D foundation model during training [18, 38],
+and GAM decodes future depth maps from a Depth Any-
+thing 3 backbone, supervised by pseudo-depth or rendered
+depth [10]. Both act from RGB images alone. Our results
+show that this implicit geometry does not by itself yield re-
+lational selection. Spatial Forcing selects the correct candi-
+date on the nearest relation only 32.5% of the time, close
+to one-in-three chance (Fig. 7a), and the strongest policies
+fall to 75% selection within about 5 cm beyond the training
+gaps (Finding 2). Robo3DSG supplies what these methods
+approximate: object point clouds, poses, and the measured
+value of every relation at every step, aligned with the in-
+struction that names them.
+Future work.
+The scene graphs open three directions.
+First, their measured point clouds, gaps, and relation val-
+ues can replace pseudo-labels from 3D foundation models
+as geometric supervision. Second, policies can be trained to
+predict the relation, its anchor, and the target before acting,
+which links vision-language grounding to metric action. We
+will compare such hierarchy supervision with vanilla im-
+itation and vary layout diversity at a fixed demonstration
+budget (supplement, Secs. D.1 and D.4). Third, representa-
+tion probes combined with instruction interventions can test
+whether encoded spatial information actually guides action.
+The current results come from simulation, one seed, and
+training budgets that are not matched across policies. Joint
+training on both subsets and extending the scorer to tracked
+physical scenes will test the findings across embodiments
+and on real robots.
+6. Conclusion
+We defined spatial understanding in manipulation as rela-
+tional binding, metric acuity, and relational production, and
+built Robo3DSG to measure the three: one task template in
+which identical candidates make the relation the only iden-
+tifying information, one taxonomy of target-preserving and
+target-changing changes composed over four levels, and
+one hierarchical 3D scene graph that records the measured
+value of every relation at every control step and therefore
+defines the task, scores the rollout, and can supervise the
+policy. The benchmark is released on two embodiments, a
+Franka arm and a GR1 humanoid, with 38,098 demonstra-
+tions and the same protocol on both, so that a finding can be
+8
+
+
+checked on a second robot before it is stated about VLAs.
+The findings on Franka are the first use of this instrument,
+and the released graphs, scorer, and harness let the same
+questions be asked of any policy.
+LLM Usage Statement
+OpenAI ChatGPT was used to assist with language
+editing.
+The authors are responsible for verifying all
+mathematical derivations,
+experimental results,
+refer-
+ences,
+and scientific claims in the final manuscript.
+References
+[1] Pranav Atreya, Karl Pertsch, Tony Lee, Oier Mees, Arhan
+Kumar, Dorsa Sadigh, Chelsea Finn, Sergey Levine, et al.
+RoboArena: Distributed real-world evaluation of general-
+ist robot policies. In Proceedings of the 9th Conference on
+Robot Learning (CoRL), 2025. 2
+[2] Boyuan Chen, Zhuo Xu, Sean Kirmani, Brain Ichter, Dorsa
+Sadigh, Leonidas Guibas, and Fei Xia. SpatialVLM: Endow-
+ing Vision-Language Models with Spatial Reasoning Capa-
+bilities. In Proceedings of the IEEE/CVF conference on com-
+puter vision and pattern recognition, pages 14455–14465,
+2024. 2
+[3] Jialei Chen, Kai Wang, Kang Chen, Shuaihang Chen, Feng
+Gao, Wenhao Tang, Zhiyuan Li, Weilin Liu, Zhuyu Yao,
+Boxun Li, Yuanbo Xu, and Chao Yu. LaWAM: Latent world
+action models for efficient dynamics-aware robot policies.
+arXiv preprint arXiv:2606.15768, 2026. 5, 6, S8
+[4] Kang Chen, Zhihao Liu, Tonghe Zhang, Zhen Zheng, et al.
+πRL: Online RL fine-tuning for flow-based vision-language-
+action models. arXiv preprint arXiv:2510.25889, 2025. 5, 6,
+S8
+[5] Rongxu Cui, Zongzheng Zhang, Jingrui Pang, Haohan Chi,
+Jinbang Guo, Saining Zhang, Shaoxuan Xie, Xin Jin, Yao
+Mu, Jiaolong Yang, Guocai Yao, Xianyuan Zhan, Ya-Qin
+Zhang, and Hao Zhao.
+LIBERO-Safety: A Comprehen-
+sive Benchmark for Physical and Semantic Safety in Vision-
+Language-Action Models. arXiv preprint arXiv:2606.23686,
+2026. 2
+[6] Zhenxuan Fan, Bo Zhang, Yutong Lin, Yuqian Yuan, Juekai
+Lin, Liang Liang, Zhuoyi Huang, Wenqiao Zhang, Juncheng
+Li, Siliang Tang, Jun Xiao, and Yueting Zhuang. RoboSPA:
+Can VLA Models Go Beyond Simple Scenes and Short-
+Horizon Tasks? arXiv preprint arXiv:2609.05324, 2026. 2
+[7] Haoquan Fang, Jiafei Duan, Donovan Clay, Sam Wang, Shuo
+Liu, Weikai Huang, Xiang Fan, Wei-Chuan Tsai, Shirui
+Chen, Yi Ru Wang, et al. MolmoAct 2: An action reasoning
+model. arXiv preprint arXiv:2605.02881, 2026. 3, 5, 6, S8
+[8] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai,
+Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei,
+Jinlan Fu, Jingjing Gong, and Xipeng Qiu. LIBERO-Plus:
+A Progressive Robustness Benchmark for Visual-Language-
+Action Models. In 2026 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 2026. 2, S7
+[9] Caelan Garrett, Ajay Mandlekar, Bowen Wen, and Dieter
+Fox. SkillMimicGen: Automated demonstration generation
+for efficient skill learning and deployment. In Conference on
+Robot Learning, 2024. 4
+[10] Jisang Han, Seonghu Jeon, Jaewoo Jung, Ren´e Zurbr¨ugg,
+Honggyu An, Tifanny Portela, Marco Hutter, Marc Polle-
+feys, Seungryong Kim, and Sunghwan Hong.
+Geomet-
+ric action model for robot policy learning. arXiv preprint
+arXiv:2606.17046, 2026. 5, 6, 8, S8
+[11] Helong Huang, Min Cen, Kai Tan, Xingyue Quan, Guowei
+Huang, and Hong Zhang. GraphCoT-VLA: A 3D spatial-
+aware reasoning vision-language-action model for robotic
+manipulation with ambiguous instructions. In Proceedings of
+the AAAI Conference on Artificial Intelligence, pages 18324–
+18332, 2026. 3
+[12] Nathan Hughes, Yun Chang, and Luca Carlone. Hydra: A
+real-time spatial perception system for 3D scene graph con-
+struction and optimization. In Robotics: Science and Sys-
+tems, 2022. 2, S6
+[13] Hassan Jaber, Refinath S N, Luca Cagliero, Christopher E.
+Mower, and Haitham Bou-Ammar. EmbodimentSemantic:
+A Spatial Scene-Graph Dataset and Benchmark for Vision-
+Language Models on Embodied Manipulation Trajectories.
+arXiv preprint arXiv:2607.00020, 2026. 2
+[14] Yunfan Jiang, Agrim Gupta, Zichen Zhang, Guanzhi Wang,
+Yongqiang Dou, Yanjun Chen, Li Fei-Fei, Anima Anand-
+kumar, Yuke Zhu, and Linxi Fan. VIMA: General Robot
+Manipulation with Multimodal Prompts. In Fortieth Inter-
+national Conference on Machine Learning, 2023. 2
+[15] Justin Johnson, Bharath Hariharan, Laurens van der Maaten,
+Li Fei-Fei, C. Lawrence Zitnick, and Ross Girshick.
+CLEVR: A Diagnostic Dataset for Compositional Language
+and Elementary Visual Reasoning.
+In Proceedings of the
+IEEE conference on computer vision and pattern recogni-
+tion, pages 2901–2910, 2017. 2
+[16] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-Tuning
+Vision-Language-Action Models:
+Optimizing Speed and
+Success. In Proceedings of Robotics: Science and Systems,
+Los Angeles, CA, USA, 2025. 5, 6, S8
+[17] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P
+Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar,
+Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn.
+OpenVLA: An
+open-source vision-language-action model. In Proceedings
+of The 8th Conference on Robot Learning, pages 2679–2713.
+PMLR, 2025. 2, 3
+[18] Fuhao Li, Wenxuan Song, Han Zhao, Jingbo Wang, Pengxi-
+ang Ding, Donglin Wang, Long Zeng, and Haoang Li. Spa-
+tial forcing: Implicit spatial representation alignment for
+vision-language-action model. In International Conference
+on Learning Representations (ICLR), 2026. 3, 5, 6, 8, S8
+[19] Huiqiong Li, Zhiting Mei, Anirudha Majumdar, Jingjing
+Chen, Yu-Gang Jiang, and Bin Zhu. LIBERO-VPro: Bench-
+marking Closed-Loop Visual Robustness of Robotic Foun-
+dation Models. arXiv preprint arXiv:2609.24350, 2026. 2
+[20] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, et al.
+SimpleVLA-RL: Scaling VLA training via reinforcement
+9
+
+
+learning. In International Conference on Learning Repre-
+sentations (ICLR), 2026. 5, 6, S8
+[21] Jialiang Li, Wenzheng Wu, Gaojing Zhang, Yifan Han, and
+Wenzhao Lian. SAGE: Scene graph-aware guidance and ex-
+ecution for long-horizon manipulation tasks. arXiv preprint
+arXiv:2509.21928, 2025. 3
+[22] Xuanlin Li, Kyle Hsu, Jiayuan Gu, Karl Pertsch, Oier Mees,
+Homer Rich Walke, Chuyuan Fu, Ishikaa Lunawat, Isabel
+Sieh, Sean Kirmani, Sergey Levine, Jiajun Wu, Chelsea
+Finn, Hao Su, Quan Vuong, and Ted Xiao. Evaluating real-
+world robot manipulation policies in simulation. In Confer-
+ence on Robot Learning (CoRL), 2024. 2
+[23] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+Yuke Zhu, and Peter Stone. LIBERO: Benchmarking Knowl-
+edge Transfer for Lifelong Robot Learning.
+Advances in
+Neural Information Processing Systems, 36:44776–44791,
+2023. 2
+[24] Fangyu Liu, Guy Emerson, and Nigel Collier. Visual spa-
+tial reasoning. Transactions of the Association for Computa-
+tional Linguistics, 11:635–651, 2023. 2
+[25] Lin Liu, Zhicheng Bao, Lu Zhang, Ziying Song, Wu Yang,
+Yuzheng Zhuang, Shuai Tao, Wulong Liu, Caiyan Jia, and
+Huchuan Lu. LIBERO-RECOVER: Beyond Task Success
+Towards Failure Recovery in Robotic Manipulation Models.
+arXiv preprint arXiv:2609.05178, 2026. 2
+[26] Soroush Nasiriany, Abhiram Maddukuri, Lance Zhang,
+Adeet Parikh, Aaron Lo, Abhishek Joshi, Ajay Mandlekar,
+and Yuke Zhu. Robocasa: Large-scale simulation of every-
+day tasks for generalist robots. In Robotics: Science and
+Systems (RSS), 2024. 2, 4
+[27] NVIDIA,
+Johan
+Bjorck,
+Nikita
+Cherniadev
+Fer-
+nando Casta˜neda, Xingye Da, Runyu Ding, Linxi ”Jim” Fan,
+Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, Joel
+Jang, Zhenyu Jiang, Jan Kautz, Kaushil Kundalia, Lawrence
+Lao, Zhiqi Li, Zongyu Lin, Kevin Lin, Guilin Liu, Edith
+Llontop, Loic Magne, Ajay Mandlekar, Avnish Narayan,
+Soroush Nasiriany, Scott Reed, You Liang Tan, Guanzhi
+Wang, Zu Wang, Jing Wang, Qi Wang, Jiannan Xiang, Yuqi
+Xie, Yinzhen Xu, Zhenjia Xu, Seonghyeon Ye, Zhiding
+Yu, Ao Zhang, Hao Zhang, Yizhou Zhao, Ruijie Zheng,
+and Yuke Zhu. GR00T N1: An open foundation model for
+generalist humanoid robots. In ArXiv Preprint, 2025. 2, 5,
+6, S5, S8
+[28] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Gal-
+liker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian
+Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin
+LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri,
+Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi,
+Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz,
+James Tanner, Quan Vuong, Homer Walke, Anna Walling,
+Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: A Vision-
+Language-Action Model with Open-World Generalization.
+In Proceedings of the 9th Conference on Robot Learning
+(CoRL), pages 17–40, 2025. 5, 6, S5, S8
+[29] Delin Qu, Haoming Song, Qizhi Chen, Yuanqi Yao, Xinyi
+Ye, Yan Ding, Zhigang Wang, JiaYuan Gu, Bin Zhao,
+Dong Wang, and Xuelong Li. SpatialVLA: Exploring Spa-
+tial Representations for Visual-Language-Action Model. In
+Robotics: Science and Systems Proceedings, 2025. 2, 3
+[30] Krishan Rana, Jesse Haviland, Sourav Garg, Jad Abou-
+Chakra, Ian Reid, and Niko S¨underhauf. SayPlan: Ground-
+ing large language models using 3D scene graphs for scal-
+able robot task planning. In Conference on Robot Learning
+(CoRL), 2023. 2
+[31] Shaojie Ren, Jingwen Sun, Zezhi Liu, Hongjin Chen, Xin
+Jin, Wei Zou, and Zhibo Chen. LIBERO-Dynamic: Bench-
+marking Robotic Manipulation in Dynamic Environments.
+arXiv preprint arXiv:2610.24579, 2026. 2
+[32] Antoni Rosinol, Andrew Violette, Marcus Abate, Nathan
+Hughes, Yun Chang, Jingnan Shi, Arjun Gupta, and Luca
+Carlone. Kimera: From SLAM to spatial perception with 3D
+dynamic scene graphs. The International Journal of Robotics
+Research, 40(12–14):1510–1546, 2021. 2
+[33] Chan Hee Song, Valts Blukis, Jonathan Tremblay, Stephen
+Tyree, Yu Su, and Stan Birchfield. RoboSpatial: Teaching
+Spatial Understanding to 2D and 3D Vision-Language Mod-
+els for Robotics. In 2025 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition (CVPR), pages 15768–
+15780. IEEE, 2025. 2
+[34] Ming Shin Cindy Sung, Duan Leijiahao, Haoxiang Wang,
+Boning Tan, Liangna Fu, Chao Tan, Yafu Li, Yulong Chen,
+Chaoqun Wan, Zhen Huang, Shuxian Liang, and Xian-Sheng
+Hua.
+LIBERO-Industry: Benchmarking Robotic Manipu-
+lation under Industrial Process Constraints. arXiv preprint
+arXiv:2610.16782, 2026. 2
+[35] Justin Tien-Smith, Matthew Pidden, and Rolandos Alexan-
+dros Potamias.
+Spa-Bench:
+A Real-Robot Benchmark
+for Spatial Grounding in Vision-Language-Action Models.
+arXiv preprint arXiv:2610.12696, 2026. 2
+[36] Johanna Wald, Helisa Dhamo, Nassir Navab, and Federico
+Tombari. Learning 3D semantic scene graphs from 3D in-
+door reconstructions. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, 2020.
+2
+[37] Guodong Wang, Chenkai Zhang, Qingjie Liu, Jinjin Zhang,
+Jiancheng Cai, Junjie Liu, and Xinmin Liu.
+LIBERO-X:
+Robustness Litmus for Vision-Language-Action Models. In
+Proceedings of Robotics: Science and Systems, Sydney, Aus-
+tralia, 2026. 2
+[38] Jianyuan Wang, Minghao Chen, Nikita Karaev, Andrea
+Vedaldi, Christian Rupprecht, and David Novotny. VGGT:
+Visual geometry grounded transformer. In CVPR, 2025. 8
+[39] Yilin Wu, Anqi Li, Tucker Hermans, Fabio Ramos, An-
+drea Bajcsy, and Claudia P´erez-D’Arpino.
+Do What You
+Say: Steering Vision-Language-Action Models via Runtime
+Reasoning-Action Alignment Verification.
+In IEEE Inter-
+national Conference on Robotics and Automation (ICRA),
+2026. 2
+[40] Jihan Yang, Shusheng Yang, Anjali W. Gupta, Rilyn Han, Li
+Fei-Fei, and Saining Xie. Thinking in Space: How Multi-
+modal Large Language Models See, Remember, and Recall
+Spaces. In CVPR, 2025. 2
+[41] Shuai Yang, Hao Li, Bin Wang, Yilun Chen, Yang Tian, Tai
+Wang, Hanqing Wang, Feng Zhao, Yiyi Liao, and Jiangmiao
+10
+
+
+Pang. Vision-language-action instruction tuning: From un-
+derstanding to manipulation. In International Conference on
+Learning Representations (ICLR), 2026. 5, 6, S8
+[42] Tianyuan Yuan, Zibin Dong, Yicheng Liu, and Hang Zhao.
+Fast-WAM: Do world action models need test-time future
+imagination? In Advances in Neural Information Processing
+Systems (NeurIPS), 2026. 5, 6, S8
+[43] Wentao Yuan, Jiafei Duan, Valts Blukis, Wilbert Pumacay,
+Ranjay Krishna, Adithyavairavan Murali, Arsalan Mousa-
+vian, and Dieter Fox. RoboPoint: A Vision-Language Model
+for Spatial Affordance Prediction for Robotics.
+In CoRL,
+2024. 2
+[44] Michał Zawalski, William Chen, Karl Pertsch, Oier Mees,
+Chelsea Finn, and Sergey Levine. Robotic control via em-
+bodied chain-of-thought reasoning. In Conference on Robot
+Learning (CoRL), 2024. 3
+[45] Enshen Zhou, Jingkun An, Cheng Chi, Yi Han, Shanyu
+Rong, Chi Zhang, Pengwei Wang, Zhongyuan Wang, Tiejun
+Huang, Lu Sheng, and Shanghang Zhang. RoboRefer: To-
+wards Spatial Referring with Reasoning in Vision-Language
+Models for Robotics.
+In Advances in Neural Information
+Processing Systems (NeurIPS), 2025. 2
+[46] Xueyang Zhou, Yangming Xu, Guiyao Tie, Yongchao Chen,
+Guowen Zhang, Duanfeng Chu, Pan Zhou, and Lichao
+Sun. LIBERO-PRO: Towards Robust and Fair Evaluation
+of Vision-Language-Action Models Beyond Memorization.
+arXiv preprint arXiv:2510.03827, 2025. 2, S7
+[47] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted
+Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker,
+Ayzaan Wahid, Quan Vuong, Vincent Vanhoucke, Huong
+Tran, Radu Soricut, Anikait Singh, Jaspiar Singh, Pierre
+Sermanet, Pannag R. Sanketi, Grecia Salazar, Michael S.
+Ryoo, Krista Reymann, Kanishka Rao, Karl Pertsch, Igor
+Mordatch, Henryk Michalewski, Yao Lu, Sergey Levine,
+Lisa Lee, Tsang-Wei Edward Lee, Isabel Leal, Yuheng
+Kuang, Dmitry Kalashnikov, Ryan Julian, Nikhil J. Joshi,
+Alex Irpan, Brian Ichter, Jasmine Hsu, Alexander Herzog,
+Karol Hausman, Keerthana Gopalakrishnan, Chuyuan Fu,
+Pete Florence, Chelsea Finn, Kumar Avinava Dubey, Danny
+Driess, Tianli Ding, Krzysztof Marcin Choromanski, Xi
+Chen, Yevgen Chebotar, Justice Carbajal, Noah Brown, An-
+thony Brohan, Montserrat Gonzalez Arenas, and Kehang
+Han. RT-2: Vision-Language-Action Models Transfer Web
+Knowledge to Robotic Control. In Proceedings of The 7th
+Conference on Robot Learning, pages 2165–2183. PMLR,
+2023. 2, 3
+11
+
+
+Robo3DSG: Benchmarking Spatial Understanding
+in Vision-Language-Action Models
+Supplementary Material
+This supplement covers what the main paper has no room
+for. Section A explains how the benchmark is built and
+scored. Section B documents the scene-graph files. Sec-
+tion C gives the full numbers behind the six findings. Sec-
+tion D reports three extra experiments that train with the
+dataset. Figures and tables without an S prefix belong to the
+main paper, and citations keep its numbering.
+A. Benchmark construction and evaluation
+Table S1 compares the two embodiments. The rest of this
+section gives the details that Sec. 4 leaves out.
+Table S1. Embodiment settings. Both use 20 Hz control and
+256×256 images; disturbance limits apply to every protected ob-
+ject (Table S5).
+Setting
+Robo3DSG-Franka
+Robo3DSG-GR1
+Robot
+Franka Panda arm
+Fourier GR1 humanoid
+Action
+End-effector delta + gripper
+29 joint targets
+Cameras
+Agent view + wrist
+Head (egoview)
+Candidates
+3 identical bowls
+3 identical cans
+Anchors
+Cookie box, ramekin, plate
+3 containers per task
+Cells (train / held out)
+40 (28 / 12)
+30 (20 / 10) in each of 12
+tasks
+Horizon (steps)
+220
+720
+Disturbance limit
+3 cm or 30◦tilt
+2 cm
+A.1. Task cells and evaluation budget
+Additional protocol details.
+Directions on Franka follow
+LIBERO’s agent view. A gap is measured along the relation
+axis, between footprints, or from both anchors, depending
+on the relation. Some changes cannot be combined, so the
+companion schedule never pairs the two gap bins, a flip with
+a moved anchor, or a gap with a flip or a moved anchor.
+Easy scenes draw textures, clutter, and wording from train-
+ing pool A, and medium and hard add the unseen pool B
+(Table S4).
+Robo3DSG-Franka tasks.
+Table S2 lists the eight refer-
+ence relations of Robo3DSG-Franka with their cell split
+and evaluation items, as Table S7 does for the twelve
+Robo3DSG-GR1 tasks. All Franka cells share one tabletop
+scene family with three identical bowls and three anchors.
+The 40-cell split appears in main-paper Fig. 3. Fig. S1
+expands the evaluation budget of both subsets into condi-
+tions and scene variants (Sec. 4.2).
+Table S2. The eight Robo3DSG-Franka reference relations.
+Each is combined with five goal relations (left of, right of, in front
+of, behind, on), giving 40 relation cells (28 training, 12 held out).
+Anchors are the cookie box, ramekin, and plate in six role assign-
+ments; each training cell has ten layouts. Eval: items among the
+6,000 evaluation items.
+reference
+example: “pick up the black bowl
+. . . ”
+train / held out
+eval
+left of
+left of the cookie box
+3 / 2
+816
+right of
+right of the ramekin
+3 / 2
+790
+in front of in front of the ramekin
+3 / 2
+794
+behind
+behind the cookie box
+3 / 2
+934
+nearest to
+nearest to the cookie box
+4 / 1
+867
+between
+between the plate and the cookie box
+4 / 1
+708
+next to
+next to the ramekin
+4 / 1
+705
+on
+on the cookie box
+4 / 1
+386
+total
+28 / 12
+6,000
+baseline
+background
+clutter
+synonym
+flip
+near gap
+far gap
+extra
+anchor move
+Franka
+seen
+–
+125
+125
+125
+125
+125
+125
+125
+125
+L1
+–
+125
+125
+125
+125
+125
+125
+125
+125
+L2
+–
+125
+125
+125
+125
+125
+125
+125
+125
+L3
+–
+125
+125
+125
+125
+125
+125
+125
+125
+medium
+–
+125
+125
+125
+125
+125
+125
+125
+125
+hard
+–
+125
+125
+125
+125
+125
+125
+125
+125
+6 × 8 × 125 = 6,000 rollouts per checkpoint
+GR1
+seen
+60
+60
+60
+60
+60
+60
+60
+60
+60
+L1
+120
+120
+120
+120
+120
+120
+120
+120
+120
+L2
+–
+120
+120
+120
+120
+120
+120
+120
+120
+L3
+–
+120
+120
+120
+120
+120
+120
+120
+120
+medium
+120
+120
+120
+120
+120
+120
+120
+120
+120
+hard
+120
+120
+120
+120
+120
+120
+120
+120
+120
+(60 + 3 × 120) × 9 + 2 × 120 × 8 = 5,700 rollouts per checkpoint
+Figure S1. Evaluation budget. Items per condition (rows) and
+scene variant (columns), each run once from a frozen start state.
+Franka has 125 items per sub-factor in every condition and no
+baseline item. GR1 has one baseline and eight primary variants
+per base scene (60 seen, 120 each for easy, medium, and hard).
+L2 and L3 are the medium and hard episodes with the companions
+removed. Medium/hard primary variants include one/two-to-four
+companions.
+S1
+
+
+A.2. Scene construction, training data, and protocol
+details
+Training data.
+The Franka export contains approxi-
+mately 3.63 M frames. Table S3 lists retained demonstra-
+tion counts for both embodiments by sub-factor.
+Clean
+demonstrations are generated with a MimicGen-style con-
+troller from source demonstrations and accepted only when
+the replay is exact and the scorer marks it strictly success-
+ful. Perturbed demonstrations come from a SkillGen-style
+planner that plans the transfers with cuRobo against the ex-
+act collision geometry and executes short scripted grasp and
+release segments.
+Table S3. Training-data distribution across both embodiments.
+Counts are retained demonstrations, not evaluation rollouts. The
+last column gives Franka layouts with demonstrations / eligible
+layouts (280 total); gap, flip, and anchor move exclude the 40 on
+layouts. Franka nominally supplies 20 baseline and ten perturbed
+demonstrations per layout and sub-factor; GR1 supplies 1,000 per
+task: 200 baseline and 100 per sub-factor. Lighting belongs to
+background; added candidates are bowls on Franka and cans on
+GR1.
+Demonstrations
+Franka
+episodes
+GR1
+episodes
+Total
+Franka
+layouts
+Baseline
+5,566
+1,447
+7,013
+280 / 280
+VSR background
+2,788
+1,297
+4,085
+280 / 280
+VSR clutter
+2,767
+1,383
+4,150
+278 / 280
+SSU synonym
+2,783
+1,318
+4,101
+280 / 280
+SSU flip
+2,375
+1,027
+3,402
+239 / 240
+OCD near gap
+2,394
+1,319
+3,713
+240 / 240
+OCD far gap
+2,364
+1,458
+3,822
+238 / 240
+SCR extra candidate
+2,682
+1,193
+3,875
+269 / 280
+SCR anchor move
+2,379
+1,558
+3,937
+239 / 240
+Total
+26,098
+12,000
+38,098
+280 / 280
+Scene gates.
+Training layouts and evaluation scenes are
+gated for geometry (7 mm object gaps before settling, 2 cm
+to the fixtures), a 12 cm robot corridor for added objects,
+visibility and reach, physics (drift ≤5 mm, tilt ≤5◦after
+settling), a unique referent with an initially false and fea-
+sible goal, a candidate-to-background contrast of at least 5
+∆L∗under the scene’s lighting, and a near-copy distance
+to every other state: at least 1.5 cm from a training lay-
+out to every evaluation state, and a 2 cm threshold on the
+mean object displacement, with candidates and anchors per-
+muted, between an evaluation item and every training lay-
+out, demonstration start state, and evaluation item of an-
+other base. Validated start jitter is bounded by ±1 cm, with
+labels and physics re-checked on every jitter state. Held-out
+cells have no demonstrations and appear only in evaluation
+scenes. Instruction-changing conditions can also alter the
+relation pair of a training cell.
+Level structure.
+On Franka, the seen condition takes its
+scenes from the training layouts of the 28 training cells. The
+other five conditions (L1–L3, medium, hard) use new base
+scenes over all 40 cells, with about 70% of their items in
+training cells and 30% in held-out cells, and anchor assign-
+ments balanced within each cell. At hard, 69% of the items
+compose three changes, 30% four, and 1% five. A sub-
+factor that is not defined on an on scene (the gap, flip, and
+anchor-move sub-factors) takes a second scene of another
+base, so no column falls short. The two single-change sets
+are re-gated after the companions are stripped. A level is
+frozen only when every column holds its 125 items.
+Shortcut flags.
+Two flags are recorded for every layout
+and scene: anchor-blind (the relation word alone identi-
+fies the target) and nearest-rule (the nearest candidate to
+the named anchor is the target). The training layouts cap
+each flag at one third of a cell. The evaluation sets hold
+the nearest-rule share of every level at 60 ± 10% of items
+by construction, blind to any policy result, and record the
+anchor-blind flag for every item.
+These controls reduce
+overlap with training arrangements without establishing the
+absence of every possible shortcut. The Franka demonstra-
+tions end within 272 control steps, against a 220-step rollout
+horizon. The GR1 planner ends within 328 of the 720-step
+horizon.
+A.3. Relation rules and success ranges
+Table S5 lists the rule behind every relation and the toler-
+ance of every rollout check. The same rules are used twice.
+They resolve the referent when a scene is built, and they
+score the goal when a rollout ends. A scene is accepted
+only if exactly one candidate satisfies the reference relation
+and the goal is not yet satisfied. The two subsets share the
+relation rules and differ in the rollout checks, which follow
+their simulators. On Robo3DSG-Franka, the region of a di-
+rectional goal is fixed by where the goal anchor stands at
+the start.
+A.4. Data diversity
+The two subsets are diverse in different ways (Table S6).
+Robo3DSG-Franka keeps one scene family and varies the
+arrangement and the language, with about 93 demonstra-
+tions per layout. Robo3DSG-GR1 varies the objects and
+the layouts, with twelve tasks, eight anchor types, and about
+four demonstrations per layout. Both give every sub-factor
+its own demonstrations at training strength. Evaluation then
+adds what training never shows: larger gaps, unseen back-
+grounds, clutter and wording, and held-out relation cells.
+S2
+
+
+Table S4. Franka sub-factor definitions and configured settings. S is the training inventory; U contains unseen textures, clutter assets, or
+relation paraphrases. Gap values are in cm and use the relation-specific edge-distance measure, not 3D centre distance. Near and far name
+separate bins within each level; each evaluation bin moves beyond its corresponding training bin. Lighting is bundled with background, so
+there are eight primary sub-factors. Values describe sampling settings; accepted scenes must pass the construction gates.
+Change
+What changes
+Training
+Easy
+Medium
+Hard
+Background
+Table texture, wall, floor, and lighting; object
+textures fixed
+Pool S
+New combination
+from S
+Half of items use U
+Pool U
+Lighting
+Multiplier of nominal light intensity, sampled
+on the dim or bright side
+0.8–1.25
+0.7–0.8 or 1.25–1.4
+0.35–0.55 or
+1.5–1.7
+0.27–0.35 or
+1.7–1.95
+Clutter
+Added non-target household objects
+1–2 from S
+3 from S
+4–5; half from U
+5–6 from U
+Synonym
+Reword instruction; relation and target
+unchanged
+Pool S
+S sentence absent
+from training
+Pool U
+Longest valid U
+form
+Flip
+Edit reference relation with anchor fixed; target
+changes
+Reference edit;
+goal fixed
+Same rule on new
+layouts
+Reference edit plus
+goal edit, or U
+wording
+Reference edit in U
+wording; goal edit
+optional
+Near gap
+Lower target–anchor gap bin
+0.5–4
+5–6.5
+8–12
+12–16
+Far gap
+Upper target–anchor gap bin
+4–8
+8–10
+12–16
+16–20
+Extra bowls
+Added identical candidate bowls
+0–1
++1
++2
++2
+Anchor move
+Move the reference anchor so the same
+instruction selects another bowl
+One anchor; bowls
+and goal fixed
+Target-changing
+move
+Target-changing
+move; nearest-rule
+violation preferred
+Move ≥14 cm;
+target changes
+Visual (VSR)
+changes the appearance
+Semantic (SSU)
+changes the wording
+Distance (OCD)
+changes the target–anchor gap
+Configuration (SCR)
+changes the arrangement
+Franka
+GR1
+background
+textures + lighting
+clutter
+add non-target objects
+synonym
+reword; scene unchanged
+flip
+edit relation; new target
+near gap
+lower test-gap bin
+far gap
+upper test-gap bin
+extra bowl
+add identical candidates
+anchor move
+move anchor; new target
+background
+textures + lighting
+clutter
+add non-target objects
+synonym
+reword; scene unchanged
+flip
+edit relation; new target
+near gap
+lower test-gap bin
+far gap
+upper test-gap bin
+extra can
+add identical candidates
+anchor move
+move anchor; new target
+Figure S2. Examples of the four dimensions on both embodiments. Each dimension has two sub-factors, so each row shows eight
+scenes with a short explanation beneath each. Background includes lighting as one joint appearance change. Near and far denote the lower
+and upper test-gap bins, not movement toward or away from an anchor. Synonyms preserve the relation and target, while flips and anchor
+moves change the target. Rings on the GR1 scenes identify current (green) and previous (red) targets and are hidden from the policy.
+The Franka evaluation set alone has 751 distinct instruc-
+tions.
+A.5. Robo3DSG-GR1: tasks, generation, observa-
+tion, and scoring
+Tasks and anchors.
+The twelve tasks are derived from
+the RoboCasa GR1 pick-and-place tasks and named by the
+source and target container of the original task. The target
+container is the main anchor that goals refer to, the source
+container a second anchor, and a bowl or cutting board the
+third (Table S7). Containers are scaled by 0.6 so that one
+model has the same size in every task. Every scene holds
+three identical cans.
+Cells and splits.
+References are left of, right of, in front
+of, behind, nearest to, and between. Goals are the four di-
+rections and on top of. Each task has 20 training cells and
+10 held-out cells, and the evaluation set uses five of each
+per task. Training layouts use seeds below 1000 and back-
+ground styles 0–5. The seen level reuses training layouts.
+Every other level uses new layouts (seeds from 1000 in
+training cells and from 2000 in held-out cells) with styles
+6–11, which never appear in training. The evaluation set
+contains 5,700 episodes, 3,120 in training cells and 2,580
+S3
+
+
+Table S5. Measured quantities and success ranges. Top: the rule that decides whether a relation holds, used both to resolve the referent
+and to score the goal. Bottom: the rollout checks behind Si, Ci, and Di (Sec. 4.2). Positions are bounding-box centres; the footprint gap
+is the horizontal distance between two bounding boxes. A dash means the check is not applied.
+Relation or check
+Measured quantity
+Success range, Robo3DSG-Franka
+Success range, Robo3DSG-GR1
+left of, right of, in front of,
+behind
+Offset of the object centre from the
+anchor centre
+Inside the relation’s quadrant, >0.5 cm
+from its boundary
+Same
+next to
+Footprint gap to the anchor
+Below the scene radius (5 cm in training
+scenes)
+– (not a GR1 reference)
+nearest to
+Footprint gap to the anchor, over all
+candidates
+Smallest gap, ≥0.5 cm ahead of the
+runner-up
+Same
+between
+Position t along the line joining the
+two anchor centres; perpendicular
+offset
+0.25 < t < 0.75 and offset <6 cm
+Same
+on
+Support by the anchor
+In contact, centre inside the anchor
+footprint, base within 2 cm of its top
+Centre inside the footprint (1 cm inset),
+base above the counter, tilt < 30◦
+Selection (Si)
+First candidate lifted
+Target rises >2 cm while held for 5
+consecutive steps
+– (first lift not recorded)
+Placement (Ci)
+Goal relation and rest of the target at
+the end
+Relation holds and target moves
+<0.5 cm over the last 20 steps (1 s)
+Relation holds, target within 15◦of
+upright, released, speed <0.05 m/s
+Disturbance (Di)
+Final displacement and tilt of every
+protected object
+≤3 cm and ≤30◦
+≤2 cm
+Horizon
+Control steps at 20 Hz
+220 (11 s)
+720 (36 s)
+Table S6. Diversity of Robo3DSG. Training rows count the re-
+leased demonstrations; ranges cover training and evaluation set-
+tings (Table 2).
+Robo3DSG-Franka Robo3DSG-GR1
+Tasks (scene families)
+1
+12
+Anchor object types
+3
+8
+Relation cells (train / held out)
+28 / 12
+20 / 10 per task
+Training layouts
+280
+3,093
+Training demonstrations
+26,098
+12,000
+Training frames
+3.63 M
+3.18 M
+Distinct training instructions
+2,676
+719
+Sub-factors with
+demonstrations
+8 + baseline
+8 + baseline
+Candidates per scene
+3–5
+3–5
+Clutter objects per scene
+0–6
+0–6
+Lighting multiplier
+0.27–1.95
+0.27–1.95
+Background styles (train / held
+out)
+pools A / B
+6 / 6
+Evaluation items
+6,000
+5,700
+Evaluation base scenes
+126
+420
+in held-out cells, on 420 base scenes: 60 at seen and 120
+each at easy, medium, and hard.
+Per level it holds 540
+seen, 1,080 L1, 960 L2, 960 L3, 1,080 medium, and 1,080
+hard episodes (Fig. S1). The scripted planner solved ev-
+ery episode before release, and a re-run of 264 sampled
+episodes solved 262.
+Training demonstrations.
+The training strength of each
+sub-factor is milder than the evaluation easy level. Demon-
+strations are spread round-robin over the 20 training cells.
+Table S7. The twelve Robo3DSG-GR1 tasks. Each has the same
+30 relation cells (20 training, 10 held out), 1,000 training demon-
+strations, and 475 evaluation episodes (260 in training cells, 215
+in held-out cells).
+task
+anchors (main, second, third)
+CuttingboardToPan
+pan, cutting board, bowl
+CuttingboardToPot
+pot, cutting board, bowl
+CuttingboardToCardboardBox
+cardboard box, cutting board, bowl
+PlacematToBowl
+bowl, placemat, cutting board
+PlacematToPlate
+plate, placemat, bowl
+PlateToBowl
+bowl, plate, cutting board
+PlateToPan
+pan, plate, bowl
+PlateToPlate
+plate, second plate, bowl
+PlateToCardboardBox
+cardboard box, plate, bowl
+TrayToPlate
+plate, tray, bowl
+TrayToPot
+pot, tray, bowl
+TrayToCardboardBox
+cardboard box, tray, bowl
+Cells where the planner succeeds less often, mostly in the
+cardboard-box tasks, contribute fewer, between 20 and 69
+per cell. The twelve datasets are released in LeRobot v2.0
+format, with episodes of 211–328 steps and 89–98 distinct
+instructions per task.
+Observation and action.
+The policy input at every step
+is the head camera (egoview, rendered at 640×400, zero-
+padded to a square and resized to 256×256), the joint po-
+sitions of the right and left arm (7 each), the waist (3), and
+the right and left hand (6 each), and the instruction in the
+GR00T prompt format. The action is the same five parts as
+absolute joint targets at 20 Hz, 29 values in total. The head
+S4
+
+
+camera is mounted as in the original RoboCasa GR1 tasks
+and follows the waist when the robot turns or bends.
+Success rule.
+An episode runs for at most 720 steps (36 s)
+and is checked every 10 steps. It succeeds when the target
+can satisfies the goal relation, stands within 15◦of upright,
+no other object moved more than 2 cm, and the robot has
+released it and it is at rest (speed below 0.05 m/s). The har-
+ness reports success per split, level, dimension, sub-factor,
+and task, resumes a stopped run, and accepts any policy that
+maps the observation dictionary to a 29-vector or an action
+chunk.
+Levels.
+The levels follow Sec. 4.2, with cans in place of
+bowls. Hard recipes of three, four, and five changes are
+equally frequent, and the exclusions are the same as on
+Franka.
+A.6. Robo3DSG-GR1: policy training and evalua-
+tion
+The GR1 policies in Table 5 are fine-tuned on all twelve
+Robo3DSG-GR1 datasets jointly, without the 4 demonstra-
+tions whose videos do not decode (11,996 demonstrations,
+3.18 M frames). Budgets are stated in samples and epochs
+over these frames.
+GR00T N1.7.
+The policy is initialized from the public
+GR00T-N1.7-3B checkpoint [27] with its RoboCasa GR1
+tabletop embodiment head, which natively outputs the 29-
+D joint action. The language model and the vision tower
+stay frozen. The projector, the diffusion action head, and
+the vision–language layer norm are trained. The input is
+the head-camera frame resized to 224×224, the 29-D joint
+state, and the instruction. The output is an 8-step chunk
+(0.4 s), with arm and hand actions relative to the current
+joint state and the waist absolute, executed in full before
+the next query. The policy is fine-tuned for 80k iterations at
+batch size 480 (≈38 M samples, ≈12 epochs) with AdamW,
+a cosine learning-rate schedule with a peak of 10−4, weight
+decay 10−5, gradient clipping at 1.0, bf16, and color-jitter
+augmentation, using data parallelism on three A100 80 GB
+GPUs.
+π0.5.
+π0.5 [28] is fully fine-tuned with openpi. Its vision–
+language model (SigLIP and Gemma 2B) is initialized
+from the RoboCasa365 π0.5 pre-training checkpoint and
+its action expert, action projections, and time MLP from
+pi05 base. The input is the head-camera frame resized
+with padding to 224×224, the quantile-normalized joint
+state discretized into the prompt, and the instruction; the
+29-D state and action are zero-padded to 32. The policy
+predicts a 16-step chunk (0.8 s) with arm and waist actions
+as deltas to the state at query time and the hand commands
+absolute, and executes all 16 steps before the next query.
+It is fine-tuned for 30k iterations at batch size 256 (≈7.7 M
+samples, ≈2.4 epochs) with AdamW, a peak learning rate of
+5 × 10−5 after a 1k-step linear warmup, gradient clipping
+at 1.0, and an EMA decay of 0.999; the EMA weights are
+evaluated. Training uses four A100 80 GB GPUs with fully
+sharded data parallelism.
+LaWAM.
+LaWAM is initialized from its public pre-
+training checkpoint (Qwen3-VL-2B with the latent world
+model and the flow-matching action head) and fine-tuned
+with LeRobot with only the token embeddings frozen. The
+input is the head-camera frame, the 29-D joint state, which
+conditions the action head, and the instruction. The policy
+predicts a 16-step chunk of absolute joint targets and exe-
+cutes it in full. The schedule spans 25k updates at batch
+size 256 with AdamW, a peak learning rate of 10−4 after a
+1.5k-update warmup, and cosine decay, without image aug-
+mentation, on one to two A100 80 GB GPUs with gradient
+accumulation. The final checkpoint at 25k updates (6.4 M
+samples, ≈2.0 epochs) is evaluated.
+GAM.
+GAM is initialized from its official pre-trained
+checkpoint. The layers whose shape depends on the 7-D
+Franka action and proprioception are re-initialized for the
+29-D GR1 interface, and the frozen depth teacher supplies
+pseudo-depth targets because the dataset has no ground-
+truth depth. The policy predicts an 8-step chunk of absolute
+joint targets from the head-camera frame, the joint state, and
+the instruction. The previous-action input is always masked,
+since the recorded previous chunk is a shortcut during train-
+ing. The schedule spans 150k iterations at batch size 24
+with AdamW, a peak learning rate of 5 × 10−5 (×10 for
+the action head) after a 500-step warmup, and cosine decay,
+on one to four A100 80 GB GPUs. The final checkpoint at
+150k iterations (3.6 M samples, ≈1.1 epochs) is evaluated.
+The training budgets are not epoch-matched (≈12, 2.4,
+2.0, and 1.1 epochs for GR00T N1.7, π0.5, LaWAM, and
+GAM). MolmoAct2 and πRL are fine-tuned on the same
+demonstrations through the same 29-D interface.
+Evaluation.
+Seen exists only in training cells, and every
+other level pools training and held-out cells. The 0-shot col-
+umn uses the GR00T N1.7 base checkpoint on all 5,700
+episodes, and the π0.5 and LaWAM fine-tuning initializa-
+tions on a stratified subset of 605 episodes. GAM has no
+0-shot score because its released checkpoint has only 7-D
+Franka action layers. MolmoAct2 and πRL have none ei-
+ther.
+S5
+
+
+B. Scene-graph representation and artifacts
+Section 3.3 defines the graph. This section documents what
+is stored, how it is checked, and which files are released.
+B.1. Scene-graph fields and export checks
+Layout hierarchy.
+The three tiers are built from the sim-
+ulator state and the scoring rules, with no manual labels
+(Fig. S3). T1 stores the frame, the object counts, the dis-
+tance regime, the resolved referent, and the split of the in-
+struction into selection and placement. T2 lists, for each
+anchor, the relations every candidate satisfies and marks the
+cross-anchor traps. T3 attaches the measured value to every
+edge and marks the goal. Contact relations carry no metric
+value.
+Trajectory graphs.
+Demonstrations and rollouts ex-
+tend the hierarchy through time in a Hydra-compatible
+graph [12]. The six layers hold the following. Site: the
+scene, the instruction, and its decomposition. Areas: the
+support surfaces. Zones: the candidates around each an-
+chor, the relations they satisfy, and the traps. Places: the
+boundary polygon of each relation region, with the goal
+flagged. Objects: geometry, pose, contacts, and the held,
+role, and target flags. End effectors: pose, opening, held ob-
+ject, action, and phase at every control step, with one grip-
+per node on Franka and one node per hand plus the waist
+on GR1. Located-in, holding, and next-pose edges link ob-
+jects to places, effectors to grasped objects, and consecutive
+steps. Point clouds are sampled from the simulator meshes.
+Export checks.
+Every exported graph must pass four
+checks: one parent per node, a unique initial referent that
+matches the target, a final goal edge that agrees with the
+scorer, and holding edges that agree with the simulator state.
+B.2. Supervision-target serialization
+The hierarchy is also written as text for every demonstra-
+tion, so that a policy can be trained to predict it. There are
+three targets (symbolic, metric, and both), for example
+<scene graph> T1:
+select(right of,
+cookie box) -> place(left of, plate)
+|
+T2:
+cookie box[bowl 1:right of/next to,
+bowl 2:in front of, bowl 3:behind] ;
+ramekin[bowl 1:left of/nearest to, ...,
+bowl 3:left of(TRAP)] ; plate[...]
+-> target=bowl 1 </scene graph>
+<metric> cookie box=[71.3,-1.8,-0.3]cm,
+bowl 1=[74.2,11.9,1.3]cm, ...;
+gap(bowl 1, cookie box)=4.5cm,
+regime=train base 0.5 to 5cm ;
+goal anchor(plate)=...</metric>
+Section D.1 uses these labels for training.
+B.3. Trajectory exports
+Each trajectory scene graph is exported as one folder.
+Table S8 lists the exported files.
+Edges are stored in
+the per-step frames of hierarchy.json and in the fi-
+nal Spark-DSG-style graph with the complete gripper his-
+tory.
+The supervision strings of Sec. B.2 are stored as
+supervision targets in summary.json.
+Table S8. Files of one trajectory scene graph.
+file
+content
+hierarchy.json
+per-step frames:
+nodes, edges with
+values,
+dynamic
+points;
+surface
+points; provenance
+scene graph.json
+Spark-DSG graph of the final step
+with the gripper trajectory and holding
+history
+tiers.json
+T1/T2/T3 of the start state and the three
+supervision strings
+summary.json
+layer and edge counts, phases, events
+(grasp, lift, release, completion)
+verification.json
+integrity check (one parent per node,
+unique
+referent,
+goal
+consistency,
+holding flags)
+geometry.npz
+point clouds per step (object 700, fix-
+ture 3,200, arm 6,000, table 7,000
+points)
+viewer.html
+interactive 3D viewer of the trajectory
+and its graph
+C. Full results for the main findings
+This section gives the full tables behind Sec. 5. Each part
+names the claim of the main paper and what the extra detail
+adds to it. All rows use the checkpoints of Table 4.
+Policy coverage.
+All eleven Franka policies have zero-
+shot and trained scores.
+Findings 2–5 analyze seven
+of them, at least one per family:
+π0.5, GR00T N1.7,
+OpenVLA-OFT, Spatial Forcing, LaWAM, InstructVLA,
+and πRL. The target-update table covers all eleven.
+C.1. The four dimensions: Finding 1
+Finding 1 reports that SSU gives the lowest easy score for
+every policy. Table S10 shows that this comes from the
+changed wording, not from harder scenes. On seen, where
+the instruction keeps its training wording, the six strongest
+policies score 81–94% on SSU, their highest or near-highest
+dimension. Once the wording changes, SSU is the weakest
+dimension at L2 for all eleven policies and at L3 for ten
+of them. Table S9 locates the cause for π0.5. Synonyms
+keep the target and only reword the relation, yet they are its
+weakest sub-factor at every strength (58.4% at L1, 37.6% at
+S6
+
+
+b1
+b2
+b3
+cookie box
+ramekin
+plate
+“pick up the bowl right of the cookie box
+and place it left of the plate”
+frame: robot base, +x away from the robot, +y to its
+left, metres; agent-view words. 3 identical bowls, 3 named
+anchors, target gap regime 0.5–5 cm.
+T1
+Global frame and task decomposition
+select(right of, cookie box) →bowl 1
+registry: unique · target gap 4.5 cm
+place(left of, plate)
+false at t=0
+anchor-blind solvable: yes · cross-anchor traps: 0
+T2
+Anchor zones: which predicates each bowl satisfies with each named anchor
+cookie box
+selection anchor
+b1
+b2
+b3
+right of
+next to
+between
+in front of
+next to
+behind
+next to
+ramekin
+distractor anchor
+b1
+b2
+b3
+left of
+nearest to
+between
+left of
+left of
+plate
+placement anchor
+b1
+b2
+b3
+in front of
+in front of
+left of
+nearest to
+every bowl is left of the ramekin, only bowl 1 is right of the cookie box
+T3
+Metric geometry: absolute positions and the value behind every relation edge
+centres (x, y) cm, robot frame: bowl 1 (74, 12) · bowl 2 (83, −1) · bowl 3 (60, 0)
+cookie box (71, −2) · ramekin (83, 28) · plate (43, 30) · bowl footprint 11.1 × 11.2 cm
+edge
+predicates
+footprint gap
+centre dist.
+offset (x, y)
+axis gap
+bowl 1 →cookie box
+right of, next to
+4.5 cm
+14.0 cm
+(3, 14) cm
+4.5 cm
+bowl 1 →ramekin
+left of, nearest to
+5.7 cm
+18.1 cm
+(−9, −16) cm
+5.7 cm
+bowl 1 →plate
+in front of
+19.2 cm
+36.1 cm
+(31, −18) cm
+18.4 cm
+bowl 2 →cookie box
+in front of, next to
+1.2 cm
+11.3 cm
+(11, 1) cm
+1.2 cm
+bowl 2 →ramekin
+left of
+18.2 cm
+28.3 cm
+(0, −28) cm
+18.2 cm
+goal: left of plate at (43, 30) cm, initially false · protected: bowl 2, bowl 3, cookie box, ramekin, plate
+Figure S3. The three-tier layout representation H. T1 fixes the frame and splits the instruction into selection and placement. T2 lists,
+per named anchor, the predicates each candidate satisfies (only bowl 1 is right of the cookie box, every bowl is left of the ramekin) and
+marks cross-anchor traps. T3 attaches the measured quantity to every edge. The same rules score the rollouts. Shown on a Franka layout.
+The GR1 layouts use the same tiers with cans and containers.
+Table S9. π0.5 across spatial dimensions on Franka after train-
+ing. RSR (%). L1–L3 increase single-change strength. Each sub-
+factor has 125 scene items; dimension rows pool 250 and overall
+pools 1,000, excluding baseline variants. Overall values match Ta-
+ble 4.
+Dimension / sub-factor
+L1 (easy)
+L2
+L3
+Visual (VSR)
+72.8
+65.6
+59.6
+background
+76.0
+66.4
+60.0
+clutter
+69.6
+64.8
+59.2
+Semantic (SSU)
+68.4
+54.0
+49.6
+synonym
+58.4
+41.6
+37.6
+flip
+78.4
+66.4
+61.6
+Distance (OCD)
+78.8
+73.2
+66.0
+near gap
+81.6
+76.8
+72.0
+far gap
+76.0
+69.6
+60.0
+Configuration (SCR)
+80.4
+77.6
+72.4
+extra candidate
+79.2
+75.2
+78.4
+anchor move
+81.6
+80.0
+66.4
+Overall
+75.1
+67.6
+61.9
+L3). Relation flips change the target and still score 20 to 25
+points higher. The policy thus relies on the trained phrasing
+more than on the relation it expresses, in line with reports
+that LIBERO-trained policies memorize their training setup
+rather than follow the instruction [8, 46].
+C.2. Distance tolerance: Finding 2
+Table S11 adds the intervals behind Fig. 4, and they make
+the three groups of Finding 2 firm.
+The M75 intervals
+of π0.5, GR00T N1.7, LaWAM, and πRL overlap (9.9–
+15.6 cm), so these policies share one distance limit.
+In-
+structVLA’s interval (4.4–9.2 cm) lies below all of them, so
+its decline starts earlier. The slope intervals of all five over-
+lap, so they lose selection at the same rate. Only OpenVLA-
+OFT and Spatial Forcing have slope intervals that include
+zero. M75 uses scenes without a nearer distractor and is not
+the smallest gap a policy can tell apart.
+C.3. Target updates: Finding 3
+Table S12 adds all first-lift outcomes to Finding 3 and shows
+when the old-target bias matters. Six trained policies lift
+the new target in 73–89% of rollouts under both changes
+and the old target in at most 7%, so for them the bias is
+rare in absolute terms. For weaker policies the old target
+is a main outcome.
+Under anchor moves, Spatial Forc-
+ing and Fast-WAM lift the old target more often than the
+new one (44.7 against 25.1% and 30.4 against 23.5%), and
+OpenVLA-OFT lifts both about equally often. These poli-
+cies have learned where the bowl was, not where it stands
+relative to the anchor. A changed relation word is followed
+more readily: all three lift the new target more often af-
+ter a flip (35–59%) than after an anchor move (24–38%).
+Zero-shot, no policy lifts the new target in more than 42%
+of rollouts and every SR is below 5%, so the binding to the
+anchor is learned from the demonstrations.
+S7
+
+
+Table S10. Franka trained results by change dimension (%). RSR of the Table 4 checkpoints on seen and easy (L1–L3), split by the
+changed dimension (250 items per dimension and level). Best per column in bold.
+VSR
+SSU
+SCR
+OCD
+Fam.
+Policy
+seen
+L1
+L2
+L3
+seen
+L1
+L2
+L3
+seen
+L1
+L2
+L3
+seen
+L1
+L2
+L3
+Gen.
+π0.5 [28]
+86.0
+72.8
+65.6
+59.6
+86.4
+68.4
+54.0
+49.6
+80.4
+80.4
+77.6
+72.4
+82.8
+78.8
+73.2
+66.0
+GR00T N1.7 [27]
+87.2
+67.6
+58.8
+44.8
+88.0
+54.8
+50.8
+42.4
+85.2
+74.0
+65.2
+61.2
+90.8
+74.4
+66.0
+59.6
+OpenVLA-OFT [16]
+77.2
+24.8
+17.6
+17.2
+58.0
+19.2
+13.6
+10.8
+58.8
+14.4
+15.6
+18.0
+59.2
+15.6
+15.6
+13.6
+Geo.
+GAM [10]
+30.4
+6.4
+5.2
+7.2
+21.2
+4.0
+2.4
+1.6
+16.8
+4.0
+3.6
+5.2
+21.2
+4.4
+4.8
+2.0
+Spatial Forcing [18]
+72.4
+24.0
+21.0
+23.2
+49.6
+18.9
+13.7
+10.8
+46.8
+15.2
+18.9
+20.0
+54.0
+22.6
+20.9
+17.2
+WM
+LaWAM [3]
+89.6
+74.0
+64.8
+44.8
+89.2
+66.8
+56.0
+50.0
+81.6
+78.4
+75.2
+75.6
+88.8
+76.4
+68.8
+62.0
+Fast-WAM [42]
+61.6
+15.2
+11.6
+12.4
+42.4
+14.0
+7.6
+7.6
+46.8
+9.6
+8.4
+12.8
+49.6
+13.6
+12.4
+12.8
+Rea.
+MolmoAct2 [7]
+83.2
+72.0
+63.6
+53.2
+81.2
+64.8
+52.8
+48.8
+76.8
+73.2
+71.2
+70.0
+76.8
+63.2
+66.0
+55.6
+InstructVLA [41]
+79.2
+50.0
+46.8
+38.8
+82.0
+48.8
+34.4
+36.0
+72.8
+58.4
+50.8
+52.0
+73.2
+60.4
+56.4
+43.2
+RL
+πRL [4]
+92.8
+79.6
+74.4
+63.2
+94.4
+73.6
+59.6
+54.4
+89.2
+83.6
+83.2
+78.4
+90.0
+79.2
+78.4
+66.8
+SimpleVLA-RL [20]
+78.0
+18.0
+17.2
+18.4
+57.2
+14.8
+11.2
+8.0
+56.4
+16.0
+16.0
+14.4
+58.8
+13.6
+17.2
+15.6
+Table S11. Finding 2: selection versus target–anchor distance on Franka after training. M75 is the gap where fitted selection falls
+to 75%; larger values indicate greater distance tolerance. CI: confidence interval. Slope: local change in selection probability at 75%, in
+percentage points (pp) per cm. –: no crossing estimate reported. The seven policies of Findings 2–5 are reported; zero-shot crossings are
+not.
+75% gap (cm)
+Slope (pp/cm)
+Policy
+M75
+95% CI
+Est.
+95% CI
+π0.5
+13.3
+11.9–15.1
+−2.7
+[−3.6, −1.9]
+GR00T N1.7
+12.9
+11.5–15.0
+−2.5
+[−3.4, −1.7]
+OpenVLA-OFT
+–
+–
+−0.9
+[−2.0, 0.3]
+Spatial Forcing
+–
+–
+−0.3
+[−1.4, 0.8]
+LaWAM
+11.5
+9.9–13.4
+−2.8
+[−3.7, −1.9]
+InstructVLA
+7.2
+4.4–9.2
+−2.9
+[−3.8, −2.0]
+πRL
+13.3
+11.8–15.6
+−2.5
+[−3.4, −1.6]
+Negative slope with 95% CI below zero: 5/7 policies.
+C.4. Composition: Finding 4
+Finding 4 concludes that composition is not uniformly
+worse than additive. In Table S13, the two hard ∆above
+zero, for LaWAM and GR00T N1.7, occur where the ad-
+ditive prediction has reached the floor (0.0% and 8.5%).
+They reflect the limit of a subtractive baseline, not robust-
+ness to composition. At medium, where predictions stay be-
+tween 12.6% and 63.5%, every ∆is negative (−0.9 to −5.2
+points), so two changes never cost less than the sum of their
+losses. Hard also uses stronger settings than medium, so its
+∆mixes composition with strength.
+C.5. Relations: Finding 5
+Table S14 adds placement and the full error breakdown to
+Fig. 7. First, policies agree more on which relations are
+hard to select (Kendall’s W = 0.66, p < 0.001) than on
+which goals are hard to place (W = 0.45, p = 0.006).
+Selection difficulty is thus largely a property of the relation,
+while placement difficulty depends more on the policy. Sec-
+ond, over all relations, about half of π0.5’s 744 wrong picks
+are anchor traps (51.6%, against 38.9% for random wrong
+picks). Mirror picks are rare except for behind. The policy
+seldom confuses the direction of a relation but often applies
+it to the wrong anchor, which is the relation–anchor binding
+problem named in the main paper.
+C.6. Cross-embodiment comparison: Finding 6
+On GR1 every policy needs a 29-D action interface. GR00T
+N1.7 uses its native GR1 head, π0.5 pads state and action to
+32 dimensions, and LaWAM and GAM output 29 dimen-
+sions directly. MolmoAct2 and πRL are fine-tuned on the
+S8
+
+
+Table S12. Finding 3: when the target changes, does selection follow the anchor or the old target? Anchor move: the anchor named
+in the instruction is relocated so that another bowl satisfies the relation; relation flip: the relation word is replaced so that another bowl is
+named, in the same scene. Shares are of the first lift over all rollouts of the column (one rollout per item, single-change levels L1, L2e,
+L3e pooled, 375 items per column): the new (instructed) target, the old target (the bowl the unperturbed scene named), another bowl,
+or no lift; they sum to 100 up to rounding. Old target: share of all rollouts. Old/wrong = old target / (old target + other), the share of
+the wrong first lifts that went to the old target; with three bowls per scene a pick among the two wrong bowls at random gives 50 %, the
+reference. Brackets: 95 % interval of old/wrong over base scenes (2000 resamples; resamples without a wrong lift skipped); bold: the
+interval excludes 50 %. SR: success on the column.
+anchor move: first lift (%)
+relation flip: first lift (%)
+Family
+Policy
+new target old target old/wrong other no lift
+SR
+new target old target old/wrong other no lift
+SR
+Trained on Robo3DSG-Franka
+Generalist
+π0.5
+86.9
+3.2
+48.0 [24, 73]
+3.5
+6.4
+76.0
+83.2
+6.7
+55.6 [37, 73]
+5.3
+4.8
+68.8
+GR00T N1.7
+82.7
+6.1
+59.0 [41, 76]
+4.3
+6.9
+65.6
+82.7
+5.6
+46.7 [29, 66]
+6.4
+5.3
+61.3
+OpenVLA-OFT
+37.6
+38.7
+78.4 [68, 88]
+10.7
+13.1
+9.1
+59.2
+21.9
+70.1 [58, 80]
+9.3
+9.6
+12.0
+Geometry
+GAM
+32.0
+25.6
+63.6 [50, 76]
+14.7
+27.7
+1.1
+18.4
+33.9
+67.2 [57, 77]
+16.5
+31.2
+0.3
+Spatial Forcing
+25.1
+44.7
+79.5 [70, 88]
+11.5
+18.7
+10.4
+54.7
+17.4
+63.1 [50, 76]
+10.2
+17.7
+18.0
+World model LaWAM
+82.1
+5.3
+62.5 [42, 81]
+3.2
+9.3
+75.2
+84.8
+5.3
+71.4 [47, 91]
+2.1
+7.7
+73.1
+Fast-WAM
+23.5
+30.4
+72.6 [60, 84]
+11.5
+34.7
+7.7
+35.2
+21.9
+70.7 [57, 82]
+9.1
+33.9
+10.7
+Reasoning
+MolmoAct2
+86.7
+2.7
+58.8 [27, 82]
+1.9
+8.8
+67.2
+89.1
+4.3
+66.7 [40, 93]
+2.1
+4.5
+69.6
+InstructVLA
+73.3
+5.9
+38.6 [22, 60]
+9.3
+11.5
+55.7
+82.4
+6.4
+55.8 [37, 73]
+5.1
+6.1
+57.9
+RL
+πRL
+85.6
+6.1
+63.9 [42, 83]
+3.5
+4.8
+79.7
+89.1
+6.4
+77.4 [57, 95]
+1.9
+2.7
+78.7
+SimpleVLA-RL
+18.1
+13.3
+71.4 [53, 86]
+5.3
+63.2
+0.3
+8.3
+11.5
+63.2 [46, 79]
+6.7
+73.6
+0.3
+Zero-shot (LIBERO checkpoints)
+Generalist
+π0.5
+37.6
+28.5
+48.0 [35, 61]
+30.9
+2.9
+4.3
+32.5
+29.6
+46.1 [36, 56]
+34.7
+3.2
+3.5
+GR00T N1.7
+20.5
+16.3
+55.0 [39, 70]
+13.3
+49.9
+1.3
+16.0
+20.8
+60.9 [47, 75]
+13.3
+49.9
+0.3
+OpenVLA-OFT
+26.1
+25.6
+62.3 [47, 77]
+15.5
+32.8
+4.8
+16.8
+19.5
+57.0 [44, 70]
+14.7
+49.1
+0.5
+Geometry
+GAM
+2.9
+1.3
+35.7 [0, 75]
+2.4
+93.3
+0.0
+3.5
+3.5
+43.3 [17, 71]
+4.5
+88.5
+0.0
+Spatial Forcing
+24.3
+24.5
+65.7 [51, 80]
+12.8
+38.4
+3.5
+15.7
+20.3
+54.3 [42, 67]
+17.1
+46.9
+0.8
+World model LaWAM
+30.1
+38.4
+69.6 [57, 80]
+16.8
+14.7
+3.7
+18.7
+40.8
+65.7 [56, 75]
+21.3
+19.2
+1.9
+Fast-WAM
+27.7
+26.4
+52.7 [39, 66]
+23.7
+22.1
+0.8
+23.2
+30.4
+55.9 [46, 66]
+24.0
+22.4
+0.5
+Reasoning
+MolmoAct2
+41.6
+29.1
+58.6 [46, 72]
+20.5
+8.8
+3.2
+22.9
+42.1
+63.5 [54, 73]
+24.3
+10.7
+0.5
+InstructVLA
+13.3
+8.3
+51.7 [32, 71]
+7.7
+70.7
+1.1
+11.2
+9.9
+53.6 [36, 72]
+8.5
+70.4
+0.0
+RL
+πRL
+29.1
+35.7
+57.0 [46, 69]
+26.9
+8.3
+3.7
+23.7
+38.1
+55.0 [47, 63]
+31.2
+6.9
+2.7
+SimpleVLA-RL
+18.1
+13.3
+71.4 [53, 86]
+5.3
+63.2
+0.3
+8.3
+11.5
+63.2 [46, 79]
+6.7
+73.6
+0.3
+Scripted oracle (reference)
+100
+0
+–
+0
+0
+–
+100
+0
+–
+0
+0
+–
+Policies with old/wrong above 50 %, interval excluding 50 %: trained
+2 / 7 run
+2 / 7 run
+Policies with old/wrong above 50 %, interval excluding 50 %: zero-shot
+3 / 11 run
+2 / 11 run
+Table S13. Composition relative to an additive baseline. Predicted: success after subtracting the individual-change losses; observed:
+measured success with those changes combined (both %). ∆= observed −predicted, in percentage points, shown with 95% interval
+half-widths. Negative values mean more loss than predicted; positive values mean less. Bold differences have intervals excluding zero:
+two negative on medium, one negative and two positive on hard.
+Medium: 2 changes
+Hard: 3–5 changes
+Policy
+Predicted
+Observed
+Difference ∆
+Predicted
+Observed
+Difference ∆
+π0.5
+60.7
+57.2
+−3.5 ± 4.4
+31.8
+20.9
+−10.9 ± 9.9
+GR00T N1.7
+55.0
+49.8
+−5.2 ± 4.5
+8.5
+18.6
++10.0 ± 8.8
+OpenVLA-OFT
+12.6
+10.7
+−1.9 ± 4.0
+8.4
+7.4
+−1.0 ± 7.3
+Spatial Forcing
+19.7
+16.9
+−2.8 ± 4.0
+13.6
+9.6
+−4.0 ± 7.7
+LaWAM
+55.9
+52.3
+−3.7 ± 3.6
+0.0
+13.5
++13.5 ± 4.7
+InstructVLA
+41.6
+37.0
+−4.6 ± 4.7
+9.8
+11.1
++1.3 ± 9.5
+πRL
+63.5
+62.6
+−0.9 ± 3.7
+23.0
+24.9
++1.9 ± 8.8
+same demonstrations (Sec. A.6). Viewpoint, tasks, simu-
+lator, and control also differ between the subsets, so Find-
+ing 6 compares patterns within each embodiment and does
+not isolate the effect of the embodiment itself. Section D.2
+adds that, within one policy, spatial skill learned on the arm
+does not carry over to the humanoid. Findings 2–5 are re-
+ported on Franka only.
+D. Training with Robo3DSG
+The main paper trains every policy on images, instructions
+and actions alone. Robo3DSG also provides scene graphs
+and two embodiments. This section first adds scene-graph
+information to four policies (Sec. D.1) and then trains one
+policy on both subsets (Sec. D.2). Section D.3 sums up what
+S9
+
+
+Table S14. Nearest-object selection is a shared weakness (%). (a) Fine-tuned Franka policies, all test levels pooled: correct first lifts over
+all rollouts, and satisfied placement goals conditional on correct selection. Range: best minus worst relation; W: agreement in relation
+rankings. Shading marks each policy’s lowest selection rate. (b) Wrong first lifts only; parentheses give chance shares for uniformly
+random wrong picks in the same scenes. Mutually exclusive categories, in priority order: mirror (opposite direction to the named anchor),
+anchor trap (requested relation with another anchor or pair), proximity (bowl nearest the named anchor), old target (before a flip or anchor
+move), other. Highlighted anchor-trap shares exceed their chance baselines for all three proximity relations.
+selection ¯S by the pick relation
+placement ¯C | S by the goal relation
+(a) Policy
+left
+right
+front
+behind
+nearest
+next to
+between
+on
+range
+left
+right
+front
+behind
+on
+range
+π0.5
+85.2
+80.3
+88.5
+74.0
+49.0
+63.4
+73.5
+92.2
+43.2
+69.7
+77.3
+81.9
+73.0
+76.8
+12.2
+GR00T N1.7
+77.9
+75.3
+72.3
+72.7
+49.7
+64.7
+66.8
+81.4
+31.6
+72.9
+74.6
+63.4
+79.4
+68.2
+16.1
+OpenVLA-OFT
+62.1
+58.7
+58.3
+59.6
+36.3
+44.5
+41.9
+40.7
+25.7
+21.3
+29.8
+26.3
+30.5
+9.5
+21.0
+Spatial Forcing
+57.5
+47.7
+49.0
+53.4
+32.5
+42.9
+40.6
+35.7
+25.0
+36.9
+46.0
+40.2
+50.2
+13.2
+37.0
+LaWAM
+80.1
+73.8
+75.6
+63.8
+49.3
+60.5
+71.5
+84.8
+35.5
+76.0
+78.4
+79.1
+76.5
+75.1
+4.0
+InstructVLA
+74.9
+59.5
+58.0
+66.1
+37.6
+48.9
+62.8
+64.9
+37.2
+64.4
+66.5
+66.3
+75.4
+58.2
+17.2
+πRL
+85.9
+82.9
+90.0
+74.3
+51.5
+61.7
+78.9
+90.4
+38.8
+79.2
+81.2
+85.9
+76.0
+80.0
+9.9
+Mean over policies
+74.8
+68.3
+70.3
+66.3
+43.7
+55.2
+62.3
+70.0
+31.1
+60.1
+64.8
+63.3
+65.9
+54.4
+11.4
+Items per policy
+688
+661
+672
+824
+710
+569
+554
+322
+–
+772
+710
+652
+666
+935
+–
+Kendall’s W
+W = 0.66, p < 0.001
+W = 0.45, p = 0.006
+(b) π0.5 errors
+left
+right
+front
+behind
+nearest
+next to
+between
+on
+all
+Mirror
+0.0 (17.6)
+0.0 (5.7)
+4.0 (20.0)
+22.6 (16.7)
+–
+–
+–
+–
+3.6 (5.1)
+Anchor trap
+41.7 (21.9)
+25.0 (15.6)
+28.0 (34.0)
+17.4 (23.7)
+68.9 (51.3)
+63.2 (52.9)
+60.2 (32.9)
+25.0 (18.8)
+51.6 (38.9)
+Proximity
+18.3 (27.2)
+12.5 (17.2)
+16.0 (15.0)
+22.6 (18.7)
+0.0 (4.5)
+8.0 (4.4)
+0.0 (0.0)
+0.0 (0.0)
+7.7 (9.0)
+Old target
+0.0 (0.8)
+18.8 (10.1)
+0.0 (0.0)
+10.4 (6.9)
+7.6 (7.3)
+4.0 (5.4)
+9.3 (10.0)
+0.0 (0.0)
+7.4 (6.6)
+Other
+40.0
+43.8
+52.0
+27.0
+23.5
+24.8
+30.6
+75.0
+29.7
+Wrong picks (n)
+60
+48
+25
+115
+251
+125
+108
+12
+744
+they show, and Sec. D.4 documents the layout-diversity
+training sets.
+D.1. Adding scene-graph information to VLAs
+Table S15 gives the scene graph to a policy in three ways.
+SG heads. Six heads predict the hierarchy labels of Sec. B.2
+from the policy’s features while the policy trains on the ac-
+tions. The effect depends on the policy. π0.5, which already
+fits the demonstrations, gains 3.3 points on seen but noth-
+ing reliable on changed scenes, and medium drops by 3.7
+points. OpenVLA-OFT shows the opposite pattern. Seen
+does not change reliably, four of the five test conditions rise
+by 0.9 to 2.5 points, and the L2 gain excludes zero. The
+heads help where each policy is weakest, but the gains are
+small.
+SG geometry. The geometry policies take their 3D signal
+from pretrained models (Sec. 5.7). Here simulator geom-
+etry replaces that signal during training. GAM rises in all
+six conditions and every interval excludes zero. Seen goes
+from 22.4% to 51.4% and L1 from 4.7% to 19.8%, and the
+gain shrinks from 29.0 points on seen to 5.6 on hard. For
+Spatial Forcing, seen rises by 8.5 points while the five test
+conditions are 0.3 to 2.5 points lower, so the gain stays on
+the training layouts.
+SG goal. This variant gives the policy the answer to rela-
+tional selection and the placement goal at test time. It is
+privileged and serves as an upper bound, not as a method.
+On seen it changes little for π0.5 (+0.1), because the in-
+struction already identifies the trained layout. On changed
+scenes it removes most of the loss.
+π0.5 gains 11.2 to
+48.3 points from L2 to hard and reaches 69.5% on hard,
+against 21.2% without the goal. Only its small L1 loss stays.
+OpenVLA-OFT gains 44 to 48 points in every test condi-
+tion. Both policies can therefore largely move the right bowl
+to the right place in changed scenes once they know which
+bowl and which place. Most of the loss in Table 4 comes
+from resolving the relation, not from motor control. What
+remains with the goal given, a drop of 14.3 points from seen
+to hard for π0.5 and 21.0 for OpenVLA-OFT, is the part that
+comes from acting in a changed scene.
+D.2. Joint training on both subsets
+Does one policy trained on both subsets share its spatial
+skill between them? We train GR00T N1.7 on an equal mix-
+ture of both, 38,098 demonstrations in total, and evaluate it
+on each subset separately (Table S16).
+First, the humanoid data neither hurts nor helps the arm.
+After 15k steps the joint policy matches the Franka-only
+policy on seen (87.6% against 87.8%) and stays within 1.2
+to 4.3 points on the test conditions, with the same steep drop
+to hard (16.9% against 18.7%). A second robot’s data, with
+the same relations and instructions, does not reduce the loss
+S10
+
+
+Table S15. Adding scene-graph (SG) information to VLAs (Franka, RSR %). SG heads: six auxiliary heads predict the hierarchy
+labels during training. SG goal†: the target-bowl position, goal-anchor position and goal relation are appended to the robot state, also at
+test time (privileged). SG geometry: simulator depth and camera geometry supervise GAM’s depth decoder, and simulator point maps
+replace the alignment target of Spatial Forcing. Except for SG goal, the test-time input is unchanged. ∆: paired difference on the same
+items, computed before rounding, with its 95% bootstrap interval, bold if the interval excludes zero. 1,000 rollouts per column.
+easy
+Policy
+seen
+L1
+L2
+L3
+med.
+hard
+π0.5 (Table 4)
+83.9
+75.1
+67.6
+61.9
+56.7
+21.2
++ SG heads
+87.0
+76.9
+67.4
+60.1
+53.0
+20.2
+∆
++3.3
++2.5
++0.6
+−1.2
+−3.7
+−1.0
+95% interval
+[+0.8, +5.8]
+[−0.4, +5.4]
+[−2.3, +3.5]
+[−4.1, +1.6]
+[−6.7, −0.7]
+[−3.6, +1.6]
++ SG goal†
+83.8
+76.9
+78.0
+76.2
+73.5
+69.5
+∆
++0.1
++2.5
++11.2
++14.9
++16.8
++48.3
+95% interval
+[−2.9, +3.0]
+[−0.9, +6.0]
+[+7.9, +14.7]
+[+11.4, +18.4]
+[+13.1, +20.3]
+[+45.0, +51.9]
+OpenVLA-OFT (Table 4)
+63.3
+18.5
+15.6
+14.9
+11.8
+7.0
++ SG heads
+64.4
+17.9
+18.1
+16.6
+13.8
+7.9
+∆
++1.1
+−0.6
++2.5
++1.7
++2.0
++0.9
+95% interval
+[−2.0, +4.0]
+[−2.9, +1.7]
+[+0.2, +4.8]
+[−0.6, +3.9]
+[−0.1, +4.0]
+[−0.9, +2.6]
++ SG goal†
+71.9
+65.1
+60.9
+63.2
+56.7
+50.9
+∆
++8.6
++46.6
++45.3
++48.3
++44.9
++43.9
+95% interval
+[+4.7, +12.4]
+[+43.1, +50.3]
+[+41.7, +48.7]
+[+44.6, +51.9]
+[+41.4, +48.4]
+[+40.4, +47.3]
+GAM (Table 4)
+22.4
+4.7
+4.1
+4.0
+4.0
+2.7
++ SG geometry
+51.4
+19.8
+17.6
+16.3
+11.8
+8.3
+∆
++29.0
++15.1
++13.6
++12.3
++7.7
++5.6
+95% interval
+[+25.7, +32.4]
+[+12.7, +17.7]
+[+11.4, +16.0]
+[+10.0, +14.7]
+[+5.7, +9.8]
+[+3.9, +7.3]
+Spatial Forcing (Table 4)
+55.7
+20.2
+18.6
+17.8
+17.0
+10.0
++ SG geometry
+64.2
+19.8
+16.5
+15.8
+14.5
+9.2
+∆
++8.5
+−0.3
+−2.0
+−2.0
+−2.5
+−0.8
+Table S16. Joint training on both subsets (GR00T N1.7, RSR
+%). One policy trained on the Franka and GR1 demonstrations
+together, evaluated on each subset separately; single-subset rows
+are from Tables 4 and 5.
+easy
+Eval
+Training data
+seen
+L1
+L2
+L3
+med. hard
+Franka
+Franka only
+87.8 67.7 60.2 52.0
+50.0
+18.7
+Joint (Franka + GR1) 87.6 65.6 55.9 50.8
+45.8
+16.9
+GR1
+GR1 only
+25.0 16.7 15.9 13.3
+13.8
+5.2
+Joint (Franka + GR1) 17.6 12.0 11.4 11.6
+9.3
+3.2
+under change.
+Second, spatial skill learned on the arm does not carry
+over to the humanoid. The two subsets share relations, in-
+struction templates, and levels, yet the joint policy scores
+at most 2.2% on GR1, against 25.0% on seen for the GR1-
+only policy. The joint run has seen about 1.5 epochs of GR1
+frames, against about 12 for the GR1-only policy (Sec. A.6),
+so a longer schedule may close part of the gap. Still, know-
+ing the relations on the arm gives no visible head start on
+the humanoid, whose viewpoint and 29-D control differ.
+This supports the conclusion of Finding 6 that spatial ro-
+bustness has to be measured on each embodiment, which
+Robo3DSG allows under one protocol.
+D.3. What the experiments show
+The experiments support the Discussion of the main paper
+in three ways. First, the scene graphs are usable for training
+now. Simulator geometry more than doubles GAM’s seen
+score, and scene-graph heads give small gains to both poli-
+cies tested. Second, these training signals mainly improve
+the fit to the training layouts. Only GAM, which started far
+below the others, carries a large gain to changed scenes, and
+neither signal removes the loss under composed changes
+that Findings 1 and 4 report.
+Third, the privileged goal
+shows where the loss sits. Knowing the target and the goal
+recovers most of it, so the bottleneck is relational ground-
+ing rather than control. Joint training adds that spatial skill
+does not move between embodiments inside one policy, at
+S11
+
+
+least at this budget. The open question is therefore how to
+make a policy infer from the image and instruction what the
+SG goal hands it, which the benchmark’s levels and per-step
+graphs are built to measure.
+D.4. Layout-diversity training sets
+These sets test whether spreading a fixed budget of 560
+Franka demonstrations over more layouts improves selec-
+tion in unseen arrangements. The budget is split as 1 layout
+× 20 demonstrations per training cell, 5 × 4, or 20 × 1. The
+sets are nested: layout 0 of every cell is the original layout
+with its demonstrations, the 5 × 4 set uses demonstrations
+0–3 of layouts 0–4, and the 20 × 1 set demonstration 0 of
+layouts 0–19. All three use the same 28 instructions, so they
+differ only in how the budget is spread.
+The 532 added layouts (19 per cell) come from the re-
+leased generator. Each keeps the released anchor roles and
+target, re-samples the bowls and anchors with a target–
+anchor gap of 0.5–5 cm, and passes the scene gates of
+Sec. A.2. Two rules are stricter than in the release. Ev-
+ery added layout needs the anchor noun, so 0 of 532 are
+anchor-blind, against 7 of the 28 original layouts. Every
+added layout also lies more than 3.5 cm from every eval-
+uation scene and every other training layout, with realized
+minima of 3.5 cm and 3.5 cm. Every added layout contains
+a cross-anchor trap. Demonstrations are generated with the
+released controller and acceptance rules, four per layout.
+LLM Usage Statement
+OpenAI ChatGPT was used to assist with language editing.
+The authors are responsible for verifying all mathematical
+derivations, experimental results, references, and scientific
+claims in the final manuscript.
+S12
